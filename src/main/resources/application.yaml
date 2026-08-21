@@ -1,0 +1,22 @@
+spring:
+  application:
+    name: ai-agent-platform
+
+  datasource:
+    url: jdbc:postgresql://localhost:5432/ai_agent_platform
+    username: amankumarsingh
+    password:
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        format_sql: true
+
+  flyway:
+    enabled: true
+
+server:
+  port: 8089
