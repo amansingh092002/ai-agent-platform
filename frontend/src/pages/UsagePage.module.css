@@ -1,0 +1,71 @@
+.filters {
+  margin-bottom: var(--space-5);
+}
+
+.filterRow {
+  display: flex;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.filterRow > * {
+  min-width: 160px;
+  flex: 1;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.breakdownGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-5);
+}
+
+@media (max-width: 900px) {
+  .breakdownGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.breakdownTable {
+  width: 100%;
+}
+
+.breakdownTable th {
+  text-align: left;
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--color-text-muted);
+  padding: var(--space-2) var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.breakdownTable td {
+  padding: var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+  font-size: 0.8rem;
+}
+
+.breakdownTable tr:last-child td {
+  border-bottom: none;
+}
+
+.idCell {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.72rem;
+  color: var(--color-text-secondary);
+}
+
+.emptyText {
+  font-size: 0.85rem;
+  color: var(--color-text-secondary);
+}
+
+.tableScroll {
+  overflow-x: auto;
+}

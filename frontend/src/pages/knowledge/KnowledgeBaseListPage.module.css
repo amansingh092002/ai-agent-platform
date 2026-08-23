@@ -1,0 +1,63 @@
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: var(--space-4);
+}
+
+.card {
+  padding: 0;
+  overflow: hidden;
+}
+
+.cardButton {
+  all: unset;
+  display: block;
+  width: 100%;
+  padding: var(--space-5);
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+.cardButton:hover {
+  background: var(--color-bg);
+}
+
+.name {
+  font-weight: 700;
+  font-size: 1rem;
+}
+
+.description {
+  margin-top: var(--space-1);
+  font-size: 0.8rem;
+  color: var(--color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.meta {
+  margin-top: var(--space-3);
+  font-size: 0.8rem;
+  color: var(--color-text-muted);
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.formError {
+  font-size: 0.85rem;
+  color: var(--color-danger);
+  background: var(--color-danger-soft);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-3);
+}
+
+.formActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}

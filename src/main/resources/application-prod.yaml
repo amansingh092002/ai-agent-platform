@@ -1,0 +1,46 @@
+# Activated by setting SPRING_PROFILES_ACTIVE=prod. Deliberately has NO fallback default for
+# any credential or secret below: an unset required variable makes Spring fail to resolve the
+# placeholder at startup (a clear, immediate error), rather than silently falling back to a
+# known/guessable/dev-only value the way the "local" profile intentionally does. This is the
+# fail-fast behavior Production Hardening Phase 3 requires for the JWT secret and datasource
+# credentials specifically -- extended here to every other secret for consistency.
+spring:
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+
+  mail:
+    host: ${SMTP_HOST}
+    port: ${SMTP_PORT:587}
+    username: ${SMTP_USERNAME}
+    password: ${SMTP_PASSWORD}
+    properties:
+      mail:
+        smtp:
+          auth: true
+          starttls:
+            enable: true
+
+app:
+  jwt:
+    secret: ${AI_AGENT_PLATFORM_JWT_SECRET}
+  cors:
+    allowed-origins: ${APP_CORS_ALLOWED_ORIGINS}
+  frontend-url: ${APP_FRONTEND_URL}
+  widget:
+    base-url: ${WIDGET_BASE_URL}
+  mail:
+    from-address: ${SMTP_FROM_ADDRESS}
+
+# Structured JSON logs, suitable for a production log aggregator (ELK/Loki/CloudWatch/etc) to
+# parse without a custom grok pattern. Built into Spring Boot itself (no logging library
+# dependency added for this) -- see
+# https://docs.spring.io/spring-boot/reference/features/logging.html#features.logging.structured-logging.
+# MDC entries (including CorrelationIdFilter's "requestId") are included automatically as JSON
+# fields on every log event. This replaces application.yaml's human-readable logging.pattern.console
+# entirely for this profile.
+logging:
+  structured:
+    format:
+      console: ecs

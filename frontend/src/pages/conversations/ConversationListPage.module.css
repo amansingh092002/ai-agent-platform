@@ -1,0 +1,14 @@
+.filters {
+  margin-bottom: var(--space-5);
+}
+
+.filterRow {
+  display: flex;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.filterRow > * {
+  min-width: 160px;
+  flex: 1;
+}

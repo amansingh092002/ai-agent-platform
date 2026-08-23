@@ -1,0 +1,148 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        # pgvector's official image (not plain postgres:17) -- V14's migration requires
+        # "CREATE EXTENSION vector" to succeed; see docker-compose.yml's identical change.
+        image: pgvector/pgvector:pg17
+        env:
+          # CI-only, ephemeral credentials for a throwaway container that lives only for the
+          # duration of this job and is reachable from nowhere outside this runner -- not a
+          # real secret of any kind. The job runs on the default "local" Spring profile (no
+          # SPRING_PROFILES_ACTIVE override below), so the JWT secret and every other app.*
+          # default from application-local.yaml apply automatically; only the datasource is
+          # overridden here, to point it at this service instead of localhost's own default.
+          POSTGRES_DB: ai_agent_platform
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DB_URL: jdbc:postgresql://localhost:5432/ai_agent_platform
+      DB_USERNAME: postgres
+      DB_PASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Run backend test suite
+        run: ./mvnw test
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Run frontend test suite
+        run: npm test
+
+      - name: Type-check and build
+        run: npm run build
+
+  # Production Observability & API Hardening Phase: dependency vulnerability scanning.
+  # Deliberately never runs `npm audit fix --force` / bumps a major version automatically --
+  # any finding that requires one is a decision for a human, reported here as a job failure
+  # (or, for the informational job, a visible-but-non-blocking annotation) rather than silently
+  # "fixed" by rewriting the app's dependency tree.
+  security-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Get current week (for the dependency-check cache key)
+        id: week
+        run: echo "value=$(date +%Y-W%V)" >> "$GITHUB_OUTPUT"
+
+      # Caches the NVD vulnerability database across runs -- without this, every run downloads
+      # the full feed, which is slow and (without an NVD_API_KEY secret configured) can be rate
+      # limited. A weekly cache key keeps it fresh without re-downloading on every commit.
+      - name: Cache OWASP dependency-check database
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/owasp/dependency-check-data
+          key: dependency-check-data-${{ steps.week.outputs.value }}
+
+      # Backend dependency vulnerability scan. Ad-hoc plugin invocation (not declared in
+      # pom.xml) so this tool has zero footprint on a normal build/IDE import. Only fails the
+      # build on CVSS >= 9 (critical) -- lower-severity findings are still written to the HTML
+      # report (uploaded below) for a human to triage, matching "report separately, don't
+      # rewrite the app" for anything that would need a major-version dependency bump to fix.
+      # NVD_API_KEY is optional (unset is fine, just slower); configure it as a repo secret for
+      # faster/more reliable runs if this becomes flaky.
+      - name: Backend dependency vulnerability scan (OWASP Dependency-Check)
+        env:
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+        run: >-
+          ./mvnw -B org.owasp:dependency-check-maven:10.0.4:check
+          -DfailBuildOnCVSS=9
+          -Dformat=HTML
+          -DnvdApiKeyEnvironmentVariable=NVD_API_KEY
+
+      - name: Upload backend dependency-check report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-check-report
+          path: target/dependency-check-report.html
+          if-no-files-found: ignore
+
+      # Frontend production dependencies: a real gate. Currently clean of high/critical --
+      # kept as `--omit=dev` so build-tool-only findings (see the informational step below)
+      # never block this on issues that ship to no user.
+      - name: Frontend production dependency audit (blocking)
+        working-directory: frontend
+        run: npm audit --omit=dev --audit-level=high
+
+      # Full audit including devDependencies (build tooling: vite/vitest/esbuild). Currently
+      # has known high/critical findings that only resolve via major-version upgrades (vite
+      # 5->8, vitest 2->4) -- explicitly out of scope for this phase per "do not blindly
+      # upgrade major versions". Reported here, not silently fixed or hidden; continue-on-error
+      # keeps it from blocking merges on a pre-existing, already-triaged, dev-only issue.
+      - name: Frontend full dependency audit (informational)
+        working-directory: frontend
+        continue-on-error: true
+        run: npm audit --audit-level=high

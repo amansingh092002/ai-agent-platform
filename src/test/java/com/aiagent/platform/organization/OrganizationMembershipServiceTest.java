@@ -108,7 +108,11 @@ class OrganizationMembershipServiceTest {
         OrganizationMember member = organizationMembershipService.addMember(
                 organizationA.getId(), 605L, systemRole("VIEWER").getId(), MembershipStatus.ACTIVE);
 
-        assertThatThrownBy(() -> organizationMembershipService.changeRole(member.getId(), roleFromB.getId()))
+        // changeRole(UUID, UUID) is now private (only changeRoleWithinOrganization may call it,
+        // with the organization-scoping check applied first) -- exercise it through the public
+        // entry point instead, which is what every real caller now goes through.
+        assertThatThrownBy(() -> organizationMembershipService
+                        .changeRoleWithinOrganization(organizationA.getId(), member.getId(), roleFromB.getId()))
                 .isInstanceOf(InvalidRoleAssignmentException.class);
 
         OrganizationMember reloaded = organizationMemberRepository.findById(member.getId()).orElseThrow();

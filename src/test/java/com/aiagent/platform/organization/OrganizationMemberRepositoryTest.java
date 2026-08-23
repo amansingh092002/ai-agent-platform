@@ -174,6 +174,25 @@ class OrganizationMemberRepositoryTest {
     }
 
     @Test
+    void findByOrganizationIdWithOrganizationAndRoleEagerlyInitializesAssociationsForEveryMember() {
+        Organization organization = persistOrganization();
+        Role adminRole = systemRole("ADMIN");
+        Role viewerRole = systemRole("VIEWER");
+        organizationMemberRepository.saveAndFlush(newMember(organization, adminRole, 8901L));
+        organizationMemberRepository.saveAndFlush(newMember(organization, viewerRole, 8902L));
+        entityManager.clear();
+
+        List<OrganizationMember> members =
+                organizationMemberRepository.findByOrganizationIdWithOrganizationAndRole(organization.getId());
+
+        assertThat(members).hasSize(2);
+        for (OrganizationMember member : members) {
+            assertThat(Hibernate.isInitialized(member.getOrganization())).isTrue();
+            assertThat(Hibernate.isInitialized(member.getRole())).isTrue();
+        }
+    }
+
+    @Test
     void plainFindByIdLeavesOrganizationAndRoleLazy() {
         Organization organization = persistOrganization();
         Role role = systemRole("ADMIN");

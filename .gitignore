@@ -4,6 +4,9 @@ target/
 !**/src/main/**/target/
 !**/src/test/**/target/
 
+# Local-filesystem knowledge document storage (LocalDocumentStorage) -- runtime data, never source.
+/data/
+
 ### STS ###
 .apt_generated
 .classpath

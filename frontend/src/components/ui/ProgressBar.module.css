@@ -1,0 +1,21 @@
+.track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--color-bg);
+  overflow: hidden;
+}
+
+.fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--color-primary);
+  transition: width 0.2s ease;
+}
+
+.fill[data-tone='warning'] {
+  background: var(--color-warning);
+}
+.fill[data-tone='danger'] {
+  background: var(--color-danger);
+}

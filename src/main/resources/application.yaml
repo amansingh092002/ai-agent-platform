@@ -2,10 +2,13 @@ spring:
   application:
     name: ai-agent-platform
 
-  datasource:
-    url: jdbc:postgresql://localhost:5432/ai_agent_platform
-    username: amankumarsingh
-    password:
+  # No profile set anywhere (locally, or an env var forgotten in a container) means "local" --
+  # i.e. dev-safe defaults, never the hardcoded-secret-free "prod" profile. This is the base,
+  # profile-agnostic file: only non-secret settings that are the same in every environment live
+  # here. Datasource credentials, the JWT signing secret, CORS origins, and mail/SMTP settings
+  # are all profile-specific -- see application-local.yaml / application-prod.yaml.
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:local}
 
   jpa:
     hibernate:
@@ -18,5 +21,148 @@ spring:
   flyway:
     enabled: true
 
+  # Set comfortably above app.knowledge.upload.max-file-size-bytes below so THAT check (which
+  # produces a clean DocumentTooLargeException -> 413 ApiError) is what actually rejects an
+  # oversized document upload in the normal case, not Spring's own multipart exception (still
+  # handled, see GlobalExceptionHandler, but with a less specific message).
+  servlet:
+    multipart:
+      max-file-size: 20MB
+      max-request-size: 20MB
+
+# Profile-agnostic default: a human-readable console pattern with the request correlation id
+# (see CorrelationIdFilter) inlined via the %X{requestId} MDC placeholder, so every local/test
+# log line can still be tied back to one request. application-prod.yaml overrides this with
+# structured JSON output instead -- logging.structured.format.console fully replaces the encoder
+# when set, so this pattern has no effect there.
+logging:
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] [reqId=%X{requestId:-}] %logger{36} - %msg%n"
+
 server:
-  port: 8089
+  port: ${SERVER_PORT:8089}
+
+# Only the health group is ever exposed (see SecurityConfig.ACTUATOR_HEALTH_ENDPOINT for the one
+# permitAll matcher) -- liveness/readiness are sub-paths of health, enabled via
+# management.endpoint.health.probes.enabled, not separate top-level endpoints. No other actuator
+# endpoint (env, beans, mappings, ...) is exposed on the web at all, so there is nothing else for
+# the security filter chain to have to remember to protect. show-details stays "never" here (the
+# profile-agnostic default); application-local.yaml loosens it for developer convenience.
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+  health:
+    livenessstate:
+      enabled: true
+    readinessstate:
+      enabled: true
+    # spring-boot-starter-data-redis is on the classpath but Redis itself is never actually used
+    # anywhere in this application (the rate limiter is Postgres-backed -- see the V11 migration
+    # and RateLimitFilter's Javadoc). Without this, Spring Boot auto-configures a RedisHealthIndicator
+    # that tries to connect to a Redis instance that was never meant to exist, permanently
+    # reporting the composite /actuator/health as DOWN. This disables that one indicator; it does
+    # not touch db/diskSpace/ping/liveness/readiness, which are all real and stay enabled.
+    redis:
+      enabled: false
+
+app:
+  jwt:
+    issuer: ai-agent-platform
+    audience: ai-agent-platform
+    access-token-expiration-minutes: ${JWT_ACCESS_TOKEN_EXPIRATION_MINUTES:15}
+  refresh-token:
+    expiration-days: ${REFRESH_TOKEN_EXPIRATION_DAYS:30}
+  password-reset:
+    expiration-minutes: ${PASSWORD_RESET_EXPIRATION_MINUTES:30}
+  cors:
+    # How long (seconds) a browser may cache a CORS preflight response. Not a secret, so it lives
+    # here rather than in a profile-specific file, unlike app.cors.allowed-origins.
+    preflight-max-age-seconds: ${APP_CORS_PREFLIGHT_MAX_AGE_SECONDS:3600}
+  chat:
+    # Bounds how many prior messages are sent to the LLM provider per request, so a
+    # long-running conversation can never create uncontrolled token costs.
+    max-history-messages: ${CHAT_MAX_HISTORY_MESSAGES:20}
+  llm:
+    # Real provider HTTP integrations (AnthropicLlmProvider/OpenAiLlmProvider). API keys are
+    # deliberately NOT here -- ANTHROPIC_API_KEY/OPENAI_API_KEY are read directly from the
+    # environment by each provider (never proxied through a property with a default), matching
+    # OpenAiEmbeddingProvider's established pattern, and are not required to start the app on
+    # any profile: an organization may configure every agent to use only one provider.
+    anthropic:
+      base-url: ${ANTHROPIC_BASE_URL:https://api.anthropic.com}
+      connect-timeout-seconds: ${ANTHROPIC_CONNECT_TIMEOUT_SECONDS:10}
+      read-timeout-seconds: ${ANTHROPIC_READ_TIMEOUT_SECONDS:60}
+    openai:
+      base-url: ${OPENAI_BASE_URL:https://api.openai.com}
+      connect-timeout-seconds: ${OPENAI_CONNECT_TIMEOUT_SECONDS:10}
+      read-timeout-seconds: ${OPENAI_READ_TIMEOUT_SECONDS:60}
+  tools:
+    # AgentRuntime's tool-calling loop hard limits -- see its Javadoc. Never allow an infinite
+    # loop: max-loop-iterations bounds LLM round-trips per chat request, max-tool-calls-per-request
+    # bounds actual tool executions across the whole request (once exhausted, a further requested
+    # call is answered with an immediate "limit exceeded" result rather than executed).
+    max-loop-iterations: ${TOOLS_MAX_LOOP_ITERATIONS:5}
+    max-tool-calls-per-request: ${TOOLS_MAX_TOOL_CALLS_PER_REQUEST:5}
+    # ToolExecutor: how long a single tool execution may run before being cancelled, and the
+    # byte-size ceilings on the JSON going into and coming out of one tool call -- an oversized or
+    # hung tool must never be able to stall or blow up a chat request.
+    execution-timeout-seconds: ${TOOLS_EXECUTION_TIMEOUT_SECONDS:10}
+    max-argument-size-bytes: ${TOOLS_MAX_ARGUMENT_SIZE_BYTES:4096}
+    max-result-size-bytes: ${TOOLS_MAX_RESULT_SIZE_BYTES:8192}
+  rate-limit:
+    # Applies only to the four unauthenticated, abuse-prone endpoints (login, register,
+    # forgot-password, public chat) -- never to authenticated dashboard APIs. Keyed per client
+    # IP (per IP+agentId for public chat). Backed by Postgres, not Redis -- see the V11
+    # migration's comment for why. Defaults are generous enough that no legitimate user (or this
+    # project's own test suite) ever accidentally trips them while still meaningfully bounding
+    # automated abuse.
+    enabled: ${RATE_LIMIT_ENABLED:true}
+    login:
+      max-requests: ${RATE_LIMIT_LOGIN_MAX_REQUESTS:20}
+      window-seconds: ${RATE_LIMIT_LOGIN_WINDOW_SECONDS:60}
+    register:
+      max-requests: ${RATE_LIMIT_REGISTER_MAX_REQUESTS:10}
+      window-seconds: ${RATE_LIMIT_REGISTER_WINDOW_SECONDS:60}
+    forgot-password:
+      max-requests: ${RATE_LIMIT_FORGOT_PASSWORD_MAX_REQUESTS:10}
+      window-seconds: ${RATE_LIMIT_FORGOT_PASSWORD_WINDOW_SECONDS:60}
+    public-chat:
+      max-requests: ${RATE_LIMIT_PUBLIC_CHAT_MAX_REQUESTS:30}
+      window-seconds: ${RATE_LIMIT_PUBLIC_CHAT_WINDOW_SECONDS:60}
+  knowledge:
+    upload:
+      # Deliberately modest for this phase's small supported format set (PDF/TXT/Markdown) --
+      # not a hard architectural ceiling, just a sane default; raise via
+      # KNOWLEDGE_UPLOAD_MAX_FILE_SIZE_BYTES if genuinely needed (and raise
+      # spring.servlet.multipart.max-file-size above alongside it).
+      max-file-size-bytes: ${KNOWLEDGE_UPLOAD_MAX_FILE_SIZE_BYTES:10485760}
+    storage:
+      local:
+        # Outside the source tree by default; see LocalDocumentStorage. Must be writable by the
+        # process. Not used for anything once a production object-storage DocumentStorage
+        # implementation exists (not part of this phase -- see README).
+        root-directory: ${KNOWLEDGE_STORAGE_LOCAL_ROOT_DIRECTORY:./data/knowledge-documents}
+    chunking:
+      # Characters, not real LLM tokens -- see TextChunker's Javadoc for why. chunk-overlap must
+      # stay smaller than chunk-size.
+      chunk-size: ${KNOWLEDGE_CHUNK_SIZE:1000}
+      chunk-overlap: ${KNOWLEDGE_CHUNK_OVERLAP:150}
+    retrieval:
+      # How many chunks the vector search returns before the similarity-threshold cutoff below
+      # is applied.
+      top-k: ${KNOWLEDGE_RETRIEVAL_TOP_K:5}
+      # Cosine similarity in [-1, 1]; chunks scoring below this are discarded even if they were
+      # in the top K. 0.5 is a conservative default that favors precision (fewer, more relevant
+      # sources) over recall.
+      similarity-threshold: ${KNOWLEDGE_RETRIEVAL_SIMILARITY_THRESHOLD:0.5}
+      # Hard cap (in the same ~4-characters-per-token estimate TextChunker uses) on how much
+      # retrieved text a single chat turn's system prompt can ever carry -- retrieved context is
+      # never sent to the LLM unbounded.
+      max-context-tokens: ${KNOWLEDGE_RETRIEVAL_MAX_CONTEXT_TOKENS:2000}

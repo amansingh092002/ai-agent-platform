@@ -1,0 +1,45 @@
+# Local development convenience ONLY -- not a production deployment topology. Spins up a
+# throwaway Postgres plus the backend (built from the Dockerfile), wired together with
+# container-network hostnames. Still uses the "local" Spring profile (see application-local.yaml)
+# deliberately: this is for running the whole stack locally without installing Postgres
+# yourself, not for anything resembling a real deployment.
+services:
+  postgres:
+    # pgvector's own official image, not plain "postgres:17" -- the Knowledge Base + RAG phase's
+    # V14 migration requires "CREATE EXTENSION vector" to succeed, which plain postgres:17 does
+    # not have the extension files for at all. Same Postgres major version and behavior
+    # otherwise; see README.md's "Vector database requirements" section.
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_DB: ai_agent_platform
+      POSTGRES_USER: ai_agent_platform
+      POSTGRES_PASSWORD: ai_agent_platform
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ai_agent_platform"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8089:8089"
+    environment:
+      # Deliberately the "local" profile even in Compose -- this is a local convenience runner,
+      # not a production deployment; see application-local.yaml for what that implies (dev-only
+      # JWT secret default, logging-only password reset "emails", etc).
+      SPRING_PROFILES_ACTIVE: local
+      DB_URL: jdbc:postgresql://postgres:5432/ai_agent_platform
+      DB_USERNAME: ai_agent_platform
+      DB_PASSWORD: ai_agent_platform
+      APP_CORS_ALLOWED_ORIGINS: http://localhost:5173
+
+volumes:
+  postgres_data:
