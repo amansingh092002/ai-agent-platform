@@ -65,6 +65,11 @@ public class KnowledgeSearchTool implements Tool {
     }
 
     @Override
+    public ToolMetadata metadata() {
+        return new ToolMetadata("Knowledge Search", ToolCategory.KNOWLEDGE, ToolRiskLevel.READ_ONLY, false, null);
+    }
+
+    @Override
     public ToolExecutionOutcome execute(JsonNode arguments, ToolExecutionContext context) {
         String query = arguments.path("query").asString("");
         if (query.isBlank()) {

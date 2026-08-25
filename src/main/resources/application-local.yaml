@@ -25,10 +25,14 @@ app:
     # widget/README (or the widget/ project's own vite config) for its dev port.
     base-url: ${WIDGET_BASE_URL:http://localhost:5174}
   mail:
-    # Used only by SmtpPasswordResetEmailSender, which is never active on this profile (see its
-    # @Profile("prod")) -- LoggingPasswordResetEmailSender (@Profile("!prod")) is used instead,
-    # so this value has no real effect locally beyond satisfying property resolution.
+    # Used by SmtpPasswordResetEmailSender (never active on this profile -- @Profile("prod");
+    # LoggingPasswordResetEmailSender covers password reset locally instead) AND by
+    # SmtpEmailProvider (send_email tool), which IS active on every profile -- with no real SMTP
+    # server configured locally (see spring.mail above, absent on this profile), a real send
+    # attempt fails safely (see SmtpEmailProvider's Javadoc), it does not need this value to be
+    # meaningful, only present.
     from-address: ${SMTP_FROM_ADDRESS:no-reply@localhost}
+    from-name: ${SMTP_FROM_NAME:}
 
 management:
   endpoint:

@@ -2,9 +2,11 @@ package com.aiagent.platform.llm;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
+import static org.springframework.test.web.client.ExpectedCount.manyTimes;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -12,21 +14,26 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.aiagent.platform.agent.dto.AgentResponse;
 import com.aiagent.platform.agent.dto.CreateAgentRequest;
+import com.aiagent.platform.auth.UserRepository;
 import com.aiagent.platform.auth.dto.AuthTokenResponse;
 import com.aiagent.platform.auth.dto.LoginRequest;
 import com.aiagent.platform.auth.dto.RegisterRequest;
 import com.aiagent.platform.conversation.dto.ChatRequest;
 import com.aiagent.platform.conversation.dto.ChatResponse;
+import com.aiagent.platform.knowledge.KnowledgeUsageRecordRepository;
 import com.aiagent.platform.knowledge.dto.CreateKnowledgeBaseRequest;
 import com.aiagent.platform.knowledge.dto.KnowledgeBaseResponse;
 import com.aiagent.platform.knowledge.dto.UpdateAgentKnowledgeBasesRequest;
+import com.aiagent.platform.organization.OrganizationRepository;
 import com.aiagent.platform.organization.dto.CreateOrganizationRequest;
 import com.aiagent.platform.organization.dto.OrganizationResponse;
 import com.aiagent.platform.widget.dto.WidgetConfigResponse;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -39,7 +46,6 @@ import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestClient;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
@@ -53,6 +59,14 @@ import tools.jackson.databind.json.JsonMapper;
  * AnthropicChatIntegrationTest}, which this mirrors) so {@code @TestBean} can use {@link
  * AnthropicLlmProvider}'s package-private test constructor. The real Anthropic API is never
  * called.
+ *
+ * <p>Deliberately NOT {@code @Transactional}, unlike most tests in this codebase: {@code
+ * ToolExecutor} runs each tool call on its own virtual thread (see its Javadoc), which does not
+ * see this test's own uncommitted data under a class-level {@code @Transactional} rollback (a
+ * separate thread has no access to the main thread's test-bound transaction/connection) -- the
+ * exact same reason {@code LlmUsageGuardConcurrencyTest}/{@code KnowledgeDocumentConcurrencyTest}
+ * avoid it. Every organization created here is therefore really committed and is cleaned up
+ * manually in {@link #tearDown()}, matching those tests' established pattern.
  */
 @SpringBootTest(properties = {
         "app.rate-limit.public-chat.max-requests=3",
@@ -65,7 +79,6 @@ import tools.jackson.databind.json.JsonMapper;
         "app.knowledge.retrieval.similarity-threshold=0.2",
 })
 @AutoConfigureMockMvc
-@Transactional
 class ToolCallingChatIntegrationTest {
 
     @Autowired
@@ -80,12 +93,24 @@ class ToolCallingChatIntegrationTest {
     @Autowired
     private LlmUsageRecordRepository llmUsageRecordRepository;
 
+    @Autowired
+    private KnowledgeUsageRecordRepository knowledgeUsageRecordRepository;
+
+    @Autowired
+    private OrganizationRepository organizationRepository;
+
+    @Autowired
+    private UserRepository userRepository;
+
     @TestBean(methodName = "createRealProviderBoundToAMockHttpServer")
     private AnthropicLlmProvider anthropicLlmProvider;
 
     private static MockRestServiceServer mockAnthropicServer;
 
     private static final AtomicInteger IP_COUNTER = new AtomicInteger(1);
+
+    private final List<UUID> createdOrganizationIds = new ArrayList<>();
+    private final List<String> createdUsernames = new ArrayList<>();
 
     @SuppressWarnings("unused") // read reflectively by @TestBean
     static AnthropicLlmProvider createRealProviderBoundToAMockHttpServer() {
@@ -97,6 +122,23 @@ class ToolCallingChatIntegrationTest {
     @BeforeEach
     void resetMockServer() {
         mockAnthropicServer.reset();
+    }
+
+    /** See the class Javadoc: every organization created here is a real, committed row and must be cleaned up manually. {@code llm_usage_records}/{@code knowledge_usage_records} reference organization_id with {@code ON DELETE SET NULL} (not CASCADE), so they must be deleted explicitly before the organization itself. */
+    @AfterEach
+    void tearDown() {
+        for (UUID organizationId : createdOrganizationIds) {
+            llmUsageRecordRepository.findByOrganizationId(organizationId).forEach(llmUsageRecordRepository::delete);
+            knowledgeUsageRecordRepository.findAll().stream()
+                    .filter(r -> organizationId.equals(r.getOrganizationId()))
+                    .forEach(knowledgeUsageRecordRepository::delete);
+            organizationRepository.findById(organizationId).ifPresent(organizationRepository::delete);
+        }
+        createdOrganizationIds.clear();
+
+        createdUsernames.forEach(
+                username -> userRepository.findByUsernameOrEmail(username).ifPresent(userRepository::delete));
+        createdUsernames.clear();
     }
 
     private String uniqueIp() {
@@ -134,6 +176,7 @@ class ToolCallingChatIntegrationTest {
     }
 
     private String registerAndLogin(String username, String password) throws Exception {
+        createdUsernames.add(username);
         mockMvc.perform(post("/api/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(
@@ -158,7 +201,10 @@ class ToolCallingChatIntegrationTest {
                         .content(objectMapper.writeValueAsString(new CreateOrganizationRequest(name))))
                 .andExpect(status().isCreated())
                 .andReturn();
-        return objectMapper.readValue(result.getResponse().getContentAsString(), OrganizationResponse.class);
+        OrganizationResponse organization =
+                objectMapper.readValue(result.getResponse().getContentAsString(), OrganizationResponse.class);
+        createdOrganizationIds.add(organization.id());
+        return organization;
     }
 
     private AgentResponse createAgent(String accessToken, UUID organizationId, String name) throws Exception {
@@ -209,6 +255,15 @@ class ToolCallingChatIntegrationTest {
                 .andExpect(status().isOk());
     }
 
+    /** Phase D replaced "any tool if a knowledge base is attached" with real per-agent enablement -- every fixture here must explicitly enable a tool for it to ever be offered to the model. */
+    private void enableTool(String accessToken, UUID organizationId, UUID agentId, String toolName) throws Exception {
+        mockMvc.perform(put("/api/organizations/" + organizationId + "/agents/" + agentId + "/tools")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"tools\":[{\"toolName\":\"" + toolName + "\",\"enabled\":true,\"configurationJson\":null}]}"))
+                .andExpect(status().isOk());
+    }
+
     private record Fixture(String ownerToken, OrganizationResponse org, AgentResponse agent, KnowledgeBaseResponse kb) {
     }
 
@@ -220,6 +275,7 @@ class ToolCallingChatIntegrationTest {
         KnowledgeBaseResponse kb = createKnowledgeBase(ownerToken, org.id(), "Tool Calling KB " + slug);
         uploadDocument(ownerToken, org.id(), kb.id(), "policy.txt", documentContent);
         attachKnowledgeBase(ownerToken, org.id(), agent.id(), kb.id());
+        enableTool(ownerToken, org.id(), agent.id(), "search_knowledge_base");
         return new Fixture(ownerToken, org, agent, kb);
     }
 
@@ -301,7 +357,7 @@ class ToolCallingChatIntegrationTest {
     void rateLimitingStillAppliesWhenToolCallingIsActive() throws Exception {
         Fixture fx = setUpAgentWithKnowledgeBase("ratelimit", "Some knowledge base content unrelated to the questions asked.");
         mockAnthropicServer
-                .expect(org.springframework.test.web.client.ExpectedCount.manyTimes(), requestTo("https://api.anthropic.com/v1/messages"))
+                .expect(manyTimes(), requestTo("https://api.anthropic.com/v1/messages"))
                 .andRespond(withSuccess(anthropicTextResponse("ok"), MediaType.APPLICATION_JSON));
         String ip = uniqueIp();
 
@@ -357,6 +413,38 @@ class ToolCallingChatIntegrationTest {
     }
 
     @Test
+    void aRegisteredButNotEnabledToolIsRejectedWithoutEverExecutingItEvenIfTheModelRequestsIt() throws Exception {
+        // Deliberately does NOT call enableTool(...) -- search_knowledge_base is a real, globally
+        // registered tool, but this agent never enabled it, so it must never be offered OR
+        // executed even if a (forged/hallucinating) model response names it anyway.
+        String ownerToken = registerAndLogin("toolcallingnotenabled" + UUID.randomUUID(), "password123");
+        OrganizationResponse org = createOrganization(ownerToken, "Not Enabled Tool Org");
+        persistQuota(org.id(), 1_000_000L, 1000);
+        AgentResponse agent = createAgent(ownerToken, org.id(), "Not Enabled Tool Agent");
+        KnowledgeBaseResponse kb = createKnowledgeBase(ownerToken, org.id(), "Not Enabled KB");
+        uploadDocument(ownerToken, org.id(), kb.id(), "policy.txt", "Some knowledge base content.");
+        attachKnowledgeBase(ownerToken, org.id(), agent.id(), kb.id());
+
+        mockAnthropicServer
+                .expect(requestTo("https://api.anthropic.com/v1/messages"))
+                .andExpect(jsonPath("$.tools").doesNotExist())
+                .andRespond(withSuccess(
+                        anthropicToolUseResponse("toolu_01", "search_knowledge_base", "{\"query\":\"anything\"}"),
+                        MediaType.APPLICATION_JSON));
+        mockAnthropicServer
+                .expect(requestTo("https://api.anthropic.com/v1/messages"))
+                .andExpect(jsonPath("$.messages[2].content[0].content", containsString("not enabled")))
+                .andRespond(withSuccess(
+                        anthropicTextResponse("I can't search the knowledge base right now, but I can still help."),
+                        MediaType.APPLICATION_JSON));
+
+        ChatResponse response = chat(agent.id(), null, "What is your policy?", uniqueIp());
+
+        assertThat(response.message().content()).isEqualTo("I can't search the knowledge base right now, but I can still help.");
+        mockAnthropicServer.verify();
+    }
+
+    @Test
     void crossTenantToolExecutionNeverReturnsAnotherOrganizationsKnowledgeContent() throws Exception {
         Fixture fxA = setUpAgentWithKnowledgeBase("tenanta", "Organization A refund policy: 30 day returns for defective items.");
         setUpAgentWithKnowledgeBase("tenantb", "Organization B refund policy: full refunds always, no questions asked, confidential.");
@@ -369,8 +457,8 @@ class ToolCallingChatIntegrationTest {
         mockAnthropicServer
                 .expect(requestTo("https://api.anthropic.com/v1/messages"))
                 .andExpect(jsonPath("$.messages[2].content[0].content", containsString("Organization A")))
-                .andExpect(jsonPath("$.messages[2].content[0].content", org.hamcrest.Matchers.not(containsString("Organization B"))))
-                .andExpect(jsonPath("$.messages[2].content[0].content", org.hamcrest.Matchers.not(containsString("confidential"))))
+                .andExpect(jsonPath("$.messages[2].content[0].content", not(containsString("Organization B"))))
+                .andExpect(jsonPath("$.messages[2].content[0].content", not(containsString("confidential"))))
                 .andRespond(withSuccess(anthropicTextResponse("30 day returns for defective items."), MediaType.APPLICATION_JSON));
 
         chat(fxA.agent().id(), null, "What is your refund policy?", uniqueIp());

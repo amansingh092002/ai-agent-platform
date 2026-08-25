@@ -25,6 +25,16 @@ public interface ConversationRepository extends JpaRepository<Conversation, UUID
     long countByAgentIdAndStatus(UUID agentId, ConversationStatus status);
 
     /**
+     * WhatsApp (and any future non-WEB channel)'s find-or-create-conversation-by-identity lookup
+     * -- {@code visitorId} is the channel-derived stable identity (e.g. {@code "whatsapp:" +
+     * normalizedPhone}, see {@code WhatsAppChatService}), never a raw value from message content.
+     * Not a unique lookup at the DB level (see the V22 migration's index comment), so the most
+     * recently created match is used if more than one somehow exists.
+     */
+    Optional<Conversation> findFirstByAgentIdAndChannelAndVisitorIdOrderByCreatedAtDesc(
+            UUID agentId, ConversationChannel channel, String visitorId);
+
+    /**
      * Dashboard conversation listing: every filter is optional (the {@code :param is null or ...}
      * pattern lets a single query serve every filter combination instead of a query method per
      * combination), always organization-scoped, and always paginated -- never loads a whole

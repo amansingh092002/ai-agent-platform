@@ -122,6 +122,26 @@ public class LlmUsageGuard {
      */
     public LlmCompletionResponse executeCompletion(
             UUID organizationId, UUID agentId, List<LlmMessage> messages, String knowledgeContext, List<ToolDefinition> tools) {
+        return executeCompletion(organizationId, agentId, messages, null, knowledgeContext, tools);
+    }
+
+    /**
+     * Same as {@link #executeCompletion(UUID, UUID, List, String, List)}, with one addition:
+     * {@code memoryContext}, when non-blank, is appended as its own clearly separated "MEMORY
+     * CONTEXT" section -- positioned BEFORE "KNOWLEDGE CONTEXT" (see {@link #buildSystemPrompt}),
+     * matching the phase's own required prompt section ordering (system instructions, memory,
+     * knowledge, then conversation/tool messages, which are never part of the system prompt at
+     * all). {@code null}/blank preserves every other overload's exact behavior. Retrieved by
+     * {@code MemoryRetrievalService} via {@code ChatService}/{@code AgentRuntime}, exactly
+     * mirroring how {@code knowledgeContext} already flows through this same method.
+     */
+    public LlmCompletionResponse executeCompletion(
+            UUID organizationId,
+            UUID agentId,
+            List<LlmMessage> messages,
+            String memoryContext,
+            String knowledgeContext,
+            List<ToolDefinition> tools) {
         ReservedRequest reserved = transactionTemplate.execute(status -> {
             Agent resolved = agentRepository.findByIdAndOrganizationId(agentId, organizationId)
                     .orElseThrow(AgentNotFoundException::new);
@@ -141,7 +161,7 @@ public class LlmUsageGuard {
         LlmProvider provider = resolveProvider(agent.getProvider());
         LlmCompletionRequest request = new LlmCompletionRequest(
                 agent.getModel(),
-                buildSystemPrompt(agent.getSystemPrompt(), knowledgeContext),
+                buildSystemPrompt(agent.getSystemPrompt(), memoryContext, knowledgeContext),
                 messages,
                 agent.getTemperature(),
                 agent.getMaxTokens(),
@@ -169,18 +189,60 @@ public class LlmUsageGuard {
     }
 
     /**
-     * Retrieved knowledge is always clearly separated from the agent's own instructions -- never
-     * blindly concatenated -- so the model (and anyone reading a transcript) can always tell the
-     * two apart. {@code knowledgeContext} is already fully formatted (citations, prompt-injection
-     * framing) by the caller -- see {@code RetrievedContext#toPromptBlock()} -- this method only
-     * places it under its own labeled section. {@code null}/blank leaves {@code
-     * agentInstructions} completely unchanged, which is what every pre-RAG caller still gets.
+     * Retrieved memory/knowledge are always clearly separated from the agent's own instructions
+     * -- never blindly concatenated -- so the model (and anyone reading a transcript) can always
+     * tell them apart, in a fixed order: SYSTEM INSTRUCTIONS, then MEMORY CONTEXT, then KNOWLEDGE
+     * CONTEXT (matching the phase's own required section ordering). Both context blocks are
+     * already fully formatted (prompt-injection framing included) by their respective callers --
+     * see {@code MemoryContext#toPromptBlock()}/{@code RetrievedContext#toPromptBlock()} -- this
+     * method only places each under its own labeled section. Blank/{@code null} for both leaves
+     * {@code agentInstructions} completely unchanged, which is what every pre-RAG/pre-memory
+     * caller still gets.
      */
-    private String buildSystemPrompt(String agentInstructions, String knowledgeContext) {
-        if (knowledgeContext == null || knowledgeContext.isBlank()) {
+    /** {@code static} and now package-external-visible (widened from {@code private}) specifically so {@code RealtimeAgentTurn} -- which calls {@code StreamingLlmProvider} directly rather than through {@link #executeCompletion} -- assembles the EXACT SAME "SYSTEM INSTRUCTIONS / MEMORY CONTEXT / KNOWLEDGE CONTEXT" prompt shape, never a second, possibly-drifted copy of this formatting. */
+    public static String buildSystemPrompt(String agentInstructions, String memoryContext, String knowledgeContext) {
+        boolean hasMemory = memoryContext != null && !memoryContext.isBlank();
+        boolean hasKnowledge = knowledgeContext != null && !knowledgeContext.isBlank();
+        if (!hasMemory && !hasKnowledge) {
             return agentInstructions;
         }
-        return "SYSTEM INSTRUCTIONS\n\n" + agentInstructions + "\n\nKNOWLEDGE CONTEXT\n\n" + knowledgeContext;
+        StringBuilder builder = new StringBuilder("SYSTEM INSTRUCTIONS\n\n").append(agentInstructions);
+        if (hasMemory) {
+            builder.append("\n\nMEMORY CONTEXT\n\n").append(memoryContext);
+        }
+        if (hasKnowledge) {
+            builder.append("\n\nKNOWLEDGE CONTEXT\n\n").append(knowledgeContext);
+        }
+        return builder.toString();
+    }
+
+    /**
+     * The streaming counterpart of {@link #executeCompletion}'s pre-check-and-reserve step --
+     * used by {@code RealtimeLlmStreamingService} so a streamed generation is subject to the
+     * EXACT SAME quota check/reservation transaction as a normal completion, never a second,
+     * unguarded accounting path. Callers must eventually call {@link
+     * #finalizeStreamingCompletion} with the real token counts (success or failure) exactly once.
+     */
+    public ReservedRequest reserveForStreamingCompletion(UUID organizationId, UUID agentId) {
+        return transactionTemplate.execute(status -> {
+            Agent resolved = agentRepository.findByIdAndOrganizationId(agentId, organizationId)
+                    .orElseThrow(AgentNotFoundException::new);
+            if (resolved.getStatus() != AgentStatus.ACTIVE) {
+                throw new AgentNotActiveException();
+            }
+            OrganizationLlmQuota quota = quotaRepository.findByOrganizationIdForUpdate(organizationId)
+                    .orElseThrow(() -> new LlmQuotaExceededException(LlmQuotaExceededReason.NO_QUOTA_CONFIGURED));
+            validateQuota(organizationId, quota);
+            LlmUsageRecord reservation = reserveUsageRecord(organizationId, agentId, resolved.getProvider(), resolved.getModel());
+            return new ReservedRequest(resolved, reservation.getId());
+        });
+    }
+
+    /** Finalizes a reservation obtained from {@link #reserveForStreamingCompletion} -- reuses the exact same finalize transaction {@link #executeCompletion} itself uses, so streamed and non-streamed usage is recorded identically. */
+    public void finalizeStreamingCompletion(
+            ReservedRequest reservation, LlmProviderType provider, String model, int inputTokens, int outputTokens, int totalTokens, UsageRequestStatus status) {
+        transactionTemplate.executeWithoutResult(txStatus ->
+                finalizeUsage(reservation.usageRecordId(), provider, model, inputTokens, outputTokens, totalTokens, status));
     }
 
     /**
@@ -284,6 +346,7 @@ public class LlmUsageGuard {
         usageRecordRepository.save(record);
     }
 
-    private record ReservedRequest(Agent agent, UUID usageRecordId) {
+    /** {@code agent} is exposed so a streaming caller can read its model/provider without a second lookup -- never mutated by callers outside this class. */
+    public record ReservedRequest(Agent agent, UUID usageRecordId) {
     }
 }

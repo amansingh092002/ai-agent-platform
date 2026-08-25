@@ -81,8 +81,6 @@ public class RetrievalService {
         recordUsage(organizationId, queryEmbedding.tokenCount(), UsageRequestStatus.SUCCESS);
 
         List<SimilarChunk> matches = vectorSearchRepository.search(organizationId, knowledgeBaseIds, queryEmbedding.vector(), topK);
-        System.out.println("DEBUG retrieve org=" + organizationId + " kbIds=" + knowledgeBaseIds + " query=" + query + " threshold=" + similarityThreshold + " matches=" + matches.size());
-        matches.forEach(m -> System.out.println("DEBUG match sim=" + m.similarity() + " content=" + m.content()));
         List<SimilarChunk> aboveThreshold = matches.stream().filter(m -> m.similarity() >= similarityThreshold).toList();
         if (aboveThreshold.isEmpty()) {
             return RetrievedContext.empty();

@@ -32,6 +32,9 @@ app:
     base-url: ${WIDGET_BASE_URL}
   mail:
     from-address: ${SMTP_FROM_ADDRESS}
+    # Optional display name (e.g. "Acme Sales") -- SmtpEmailProvider/SmtpPasswordResetEmailSender
+    # both fall back to a bare address-only From header when this is unset.
+    from-name: ${SMTP_FROM_NAME:}
 
 # Structured JSON logs, suitable for a production log aggregator (ELK/Loki/CloudWatch/etc) to
 # parse without a custom grok pattern. Built into Spring Boot itself (no logging library

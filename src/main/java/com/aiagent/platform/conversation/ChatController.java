@@ -1,6 +1,5 @@
 package com.aiagent.platform.conversation;
 
-import com.aiagent.platform.conversation.dto.ChatMessageResponse;
 import com.aiagent.platform.conversation.dto.ChatRequest;
 import com.aiagent.platform.conversation.dto.ChatResponse;
 import jakarta.validation.Valid;
@@ -31,12 +30,6 @@ public class ChatController {
     @PostMapping
     public ResponseEntity<ChatResponse> chat(@PathVariable UUID agentId, @Valid @RequestBody ChatRequest request) {
         ChatService.ChatResult result = chatService.sendMessage(agentId, request.conversationId(), request.message());
-        ConversationMessage assistantMessage = result.assistantMessage();
-        ChatMessageResponse messageResponse = new ChatMessageResponse(
-                assistantMessage.getId(),
-                assistantMessage.getRole().name(),
-                assistantMessage.getContent(),
-                assistantMessage.getCreatedAt());
-        return ResponseEntity.ok(new ChatResponse(result.conversationId(), messageResponse));
+        return ResponseEntity.ok(ChatResponseMapper.toResponse(result));
     }
 }

@@ -1,9 +1,7 @@
 package com.aiagent.platform.tool;
 
 import com.aiagent.platform.agent.Agent;
-import com.aiagent.platform.common.web.CorrelationIdFilter;
 import com.aiagent.platform.conversation.Conversation;
-import com.aiagent.platform.knowledge.AgentKnowledgeBaseRepository;
 import com.aiagent.platform.llm.LlmCompletionResponse;
 import com.aiagent.platform.llm.LlmMessage;
 import com.aiagent.platform.llm.LlmUsageGuard;
@@ -12,8 +10,8 @@ import com.aiagent.platform.llm.ToolDefinition;
 import com.aiagent.platform.llm.ToolResult;
 import java.util.ArrayList;
 import java.util.List;
-import org.slf4j.MDC;
-import org.springframework.beans.factory.annotation.Value;
+import java.util.Optional;
+import java.util.Set;
 import org.springframework.stereotype.Service;
 
 /**
@@ -36,79 +34,209 @@ import org.springframework.stereotype.Service;
  * AgentToolLoopLimitExceededException} is thrown (mapped to a safe 502 by {@code
  * GlobalExceptionHandler}) rather than ever returning a half-finished or fabricated answer.
  *
- * <p><strong>v1 tool-enablement policy (see {@link #resolveAvailableTools}):</strong> an agent is
- * offered every registered tool if it has at least one attached knowledge base, and none
- * otherwise -- deliberately reuses the existing {@code AgentKnowledgeBase} attachment as the
- * enablement signal instead of introducing a new schema/flag, since the only tool that exists
- * right now ({@code KnowledgeSearchTool}) is meaningless without one. This is a documented v1
- * simplification: a future phase adding a second, knowledge-independent tool should replace this
- * with a real per-tool, per-agent enablement mechanism rather than extending this rule.
+ * <p><strong>Per-agent tool enablement (see {@link ToolCallResolver#resolveAvailableTools}):</strong>
+ * the model is offered exactly the tools this specific agent has enabled -- see {@code
+ * AgentTool}/{@code AgentToolService} -- never every registered tool. A tool that is enabled but
+ * has since been removed from the {@link ToolRegistry} is silently excluded rather than offered
+ * as a broken definition.
+ *
+ * <p><strong>Human-in-the-loop (Phase E):</strong> every tool call this loop is about to run
+ * first goes through {@link ToolCallResolver#resolve} (which itself consults {@link
+ * ToolPolicyEngine#decide}) -- {@code DENY} becomes a safe failure result (the model may still
+ * finalize a response); {@code REQUIRE_APPROVAL} PAUSES the loop immediately (see {@link
+ * #processToolCalls}) and returns a {@link PendingApproval} instead of ever calling {@link
+ * ToolExecutor}. This class has zero knowledge of the {@code approval} package or how a paused
+ * round is persisted/resumed -- {@link PendingApproval} is plain data; {@code ApprovalService}
+ * (which DOES depend on this class, to call {@link #resume}) is what turns it into a durable
+ * {@code ApprovalRequest} and later replays it. Never holds a database transaction or HTTP
+ * request open waiting for a human -- pausing is just returning.
+ *
+ * <p><strong>Real-Time Voice V3:</strong> {@link ToolCallResolver} (tool resolution/policy/
+ * execution) is a SEPARATE, shared bean specifically so {@code RealtimeAgentTurn} (the streaming
+ * counterpart of this loop, used only by realtime voice) can resolve every tool call through the
+ * exact same code as this class -- never a second tool-execution/policy implementation.
  */
 @Service
 public class AgentRuntime {
 
     private final LlmUsageGuard llmUsageGuard;
-    private final ToolRegistry toolRegistry;
-    private final ToolExecutor toolExecutor;
-    private final AgentKnowledgeBaseRepository agentKnowledgeBaseRepository;
-    private final int maxLoopIterations;
-    private final int maxToolCallsPerRequest;
+    private final ToolCallResolver toolCallResolver;
 
-    public AgentRuntime(
-            LlmUsageGuard llmUsageGuard,
-            ToolRegistry toolRegistry,
-            ToolExecutor toolExecutor,
-            AgentKnowledgeBaseRepository agentKnowledgeBaseRepository,
-            @Value("${app.tools.max-loop-iterations:5}") int maxLoopIterations,
-            @Value("${app.tools.max-tool-calls-per-request:5}") int maxToolCallsPerRequest) {
+    public AgentRuntime(LlmUsageGuard llmUsageGuard, ToolCallResolver toolCallResolver) {
         this.llmUsageGuard = llmUsageGuard;
-        this.toolRegistry = toolRegistry;
-        this.toolExecutor = toolExecutor;
-        this.agentKnowledgeBaseRepository = agentKnowledgeBaseRepository;
-        this.maxLoopIterations = maxLoopIterations;
-        this.maxToolCallsPerRequest = maxToolCallsPerRequest;
+        this.toolCallResolver = toolCallResolver;
     }
 
-    public LlmCompletionResponse execute(Agent agent, Conversation conversation, List<LlmMessage> messages, String knowledgeContext) {
-        List<ToolDefinition> availableTools = resolveAvailableTools(agent);
-        List<LlmMessage> workingMessages = new ArrayList<>(messages);
-        ToolExecutionContext context = new ToolExecutionContext(
-                agent.getOrganizationId(),
-                agent.getId(),
-                conversation.getId(),
-                conversation.getVisitorId(),
-                MDC.get(CorrelationIdFilter.MDC_KEY));
+    public AgentRuntimeResult execute(
+            Agent agent, Conversation conversation, List<LlmMessage> messages, String memoryContext, String knowledgeContext) {
+        return execute(agent, conversation, messages, memoryContext, knowledgeContext, false);
+    }
 
-        int toolCallsExecuted = 0;
-        for (int iteration = 0; iteration < maxLoopIterations; iteration++) {
-            List<ToolDefinition> toolsForThisCall = toolCallsExecuted < maxToolCallsPerRequest ? availableTools : List.of();
-            LlmCompletionResponse response = llmUsageGuard.executeCompletion(
-                    agent.getOrganizationId(), agent.getId(), workingMessages, knowledgeContext, toolsForThisCall);
+    /** {@code dryRun=true} routes every tool call in this turn through a {@link ToolExecutionContext} that costly/external tools must honor -- see its Javadoc. Used only by Phase L's evaluation runner and trace replay; every real customer channel keeps calling the 5-arg overload above. */
+    public AgentRuntimeResult execute(
+            Agent agent, Conversation conversation, List<LlmMessage> messages, String memoryContext, String knowledgeContext, boolean dryRun) {
+        List<ToolDefinition> availableTools = toolCallResolver.resolveAvailableTools(agent);
+        Set<String> enabledToolNames = toolCallResolver.toNameSet(availableTools);
+        ToolExecutionContext context = toolCallResolver.buildContext(agent, conversation, dryRun);
+        return loop(context, new ArrayList<>(messages), memoryContext, knowledgeContext, availableTools, enabledToolNames, List.of(), 0, 0, new ArrayList<>());
+    }
+
+    /**
+     * Resumes a previously paused round after a human approval decision. {@code resolvedResult}
+     * is the outcome of the tool call that was pending (its real {@link ToolExecutor} result if
+     * approved, or a safe denial/rejection {@link ToolResult} otherwise). {@code remainingCalls}
+     * are sibling tool calls from the same original LLM response not yet processed when the loop
+     * paused -- each is re-evaluated fresh through {@link ToolPolicyEngine}, exactly like any
+     * other tool call (policy may have changed since the approval was created).
+     *
+     * <p>{@code agent}/{@code conversation} must already be freshly re-resolved by the caller
+     * (see {@code ApprovalService#approve}'s revalidation sequence) -- nothing here trusts
+     * anything from the original paused request beyond the plain data explicitly passed in.
+     */
+    public AgentRuntimeResult resume(
+            Agent agent,
+            Conversation conversation,
+            List<LlmMessage> workingMessages,
+            String memoryContext,
+            String knowledgeContext,
+            ToolResult resolvedResult,
+            List<ToolCall> remainingCalls,
+            int toolCallsExecutedSoFar,
+            int loopIterationSoFar) {
+        List<ToolDefinition> availableTools = toolCallResolver.resolveAvailableTools(agent);
+        Set<String> enabledToolNames = toolCallResolver.toNameSet(availableTools);
+        ToolExecutionContext context = toolCallResolver.buildContext(agent, conversation);
+
+        workingMessages.add(LlmMessage.toolResult(resolvedResult));
+        return loop(context, workingMessages, memoryContext, knowledgeContext, availableTools, enabledToolNames, remainingCalls, toolCallsExecutedSoFar, loopIterationSoFar, new ArrayList<>());
+    }
+
+    /**
+     * The shared loop body for both a fresh {@link #execute} and a {@link #resume} -- never
+     * duplicated between the two entry points. Processes any already-pending tool calls first
+     * (only non-empty when resuming), then continues the normal LLM-round-trip loop starting at
+     * {@code startIteration}.
+     */
+    private AgentRuntimeResult loop(
+            ToolExecutionContext context,
+            List<LlmMessage> workingMessages,
+            String memoryContext,
+            String knowledgeContext,
+            List<ToolDefinition> availableTools,
+            Set<String> enabledToolNames,
+            List<ToolCall> pendingCalls,
+            int toolCallsExecutedAtStart,
+            int startIteration,
+            List<TraceStepRecord> steps) {
+        int toolCallsExecuted = toolCallsExecutedAtStart;
+
+        if (!pendingCalls.isEmpty()) {
+            ProcessOutcome outcome = processToolCalls(
+                    context, enabledToolNames, pendingCalls, workingMessages, memoryContext, knowledgeContext, toolCallsExecuted, startIteration, steps);
+            if (outcome.pendingApproval() != null) {
+                return AgentRuntimeResult.pendingApproval(outcome.pendingApproval(), steps);
+            }
+            toolCallsExecuted = outcome.toolCallsExecuted();
+        }
+
+        for (int iteration = startIteration; iteration < toolCallResolver.maxLoopIterations(); iteration++) {
+            List<ToolDefinition> toolsForThisCall = toolCallsExecuted < toolCallResolver.maxToolCallsPerRequest() ? availableTools : List.of();
+            long startNanos = System.nanoTime();
+            LlmCompletionResponse response;
+            try {
+                response = llmUsageGuard.executeCompletion(
+                        context.organizationId(), context.agentId(), workingMessages, memoryContext, knowledgeContext, toolsForThisCall);
+            } catch (RuntimeException ex) {
+                steps.add(TraceStepRecord.llmCall(false, elapsedMillis(startNanos), null, null, 0, 0, safeErrorMessage(ex)));
+                throw ex;
+            }
+            steps.add(TraceStepRecord.llmCall(
+                    true, elapsedMillis(startNanos), response.provider(), response.model(), response.inputTokens(), response.outputTokens(), null));
 
             if (!response.hasToolCalls()) {
-                return response;
+                return AgentRuntimeResult.completed(response, steps);
             }
 
             workingMessages.add(LlmMessage.assistantToolCalls(response.toolCalls()));
-            for (ToolCall call : response.toolCalls()) {
-                ToolResult result;
-                if (toolCallsExecuted >= maxToolCallsPerRequest) {
-                    result = ToolResult.failure(call.id(), call.toolName(), "Tool call limit exceeded for this request");
-                } else {
-                    result = toolExecutor.execute(call, context);
-                    toolCallsExecuted++;
-                }
-                workingMessages.add(LlmMessage.toolResult(result));
+            ProcessOutcome outcome = processToolCalls(
+                    context, enabledToolNames, response.toolCalls(), workingMessages, memoryContext, knowledgeContext, toolCallsExecuted, iteration + 1, steps);
+            if (outcome.pendingApproval() != null) {
+                return AgentRuntimeResult.pendingApproval(outcome.pendingApproval(), steps);
             }
+            toolCallsExecuted = outcome.toolCallsExecuted();
         }
 
         throw new AgentToolLoopLimitExceededException();
     }
 
-    private List<ToolDefinition> resolveAvailableTools(Agent agent) {
-        if (agentKnowledgeBaseRepository.findByAgentId(agent.getId()).isEmpty()) {
-            return List.of();
+    private long elapsedMillis(long startNanos) {
+        return (System.nanoTime() - startNanos) / 1_000_000;
+    }
+
+    /** Never a raw exception message/stack trace in a trace step -- mirrors {@code ToolExecutor}'s own safe-error-message convention. */
+    private String safeErrorMessage(RuntimeException ex) {
+        return ex.getClass().getSimpleName();
+    }
+
+    /**
+     * Processes {@code calls} in order, appending a {@link ToolResult} message for each -- until
+     * either all are handled, or one requires human approval, in which case processing stops
+     * IMMEDIATELY (nothing after it in {@code calls} is touched) and the remainder is carried
+     * forward in the returned {@link PendingApproval} for {@link #resume} to pick back up later.
+     */
+    private ProcessOutcome processToolCalls(
+            ToolExecutionContext context,
+            Set<String> enabledToolNames,
+            List<ToolCall> calls,
+            List<LlmMessage> workingMessages,
+            String memoryContext,
+            String knowledgeContext,
+            int toolCallsExecutedAtStart,
+            int nextIteration,
+            List<TraceStepRecord> steps) {
+        int toolCallsExecuted = toolCallsExecutedAtStart;
+
+        for (int i = 0; i < calls.size(); i++) {
+            ToolCall call = calls.get(i);
+            long startNanos = System.nanoTime();
+            Optional<ToolCallResolver.Resolution> resolution = toolCallResolver.resolve(call, context, enabledToolNames, toolCallsExecuted);
+            if (resolution.isEmpty()) {
+                List<ToolCall> remaining = List.copyOf(calls.subList(i + 1, calls.size()));
+                PendingApproval pending = new PendingApproval(
+                        context.organizationId(),
+                        context.agentId(),
+                        context.conversationId(),
+                        call,
+                        remaining,
+                        List.copyOf(workingMessages),
+                        memoryContext,
+                        knowledgeContext,
+                        toolCallsExecuted,
+                        nextIteration);
+                return new ProcessOutcome(toolCallsExecuted, pending);
+            }
+
+            if (resolution.get().consumedBudget()) {
+                toolCallsExecuted++;
+            }
+            ToolResult result = resolution.get().result();
+            steps.add(TraceStepRecord.toolCall(
+                    result.toolName(), result.success(), elapsedMillis(startNanos), truncate(call.argumentsJson()),
+                    truncate(result.resultJson()), result.errorMessage()));
+            workingMessages.add(LlmMessage.toolResult(result));
         }
-        return toolRegistry.list();
+        return new ProcessOutcome(toolCallsExecuted, null);
+    }
+
+    private static final int MAX_STEP_SUMMARY_LENGTH = 500;
+
+    private String truncate(String value) {
+        if (value == null) {
+            return null;
+        }
+        return value.length() > MAX_STEP_SUMMARY_LENGTH ? value.substring(0, MAX_STEP_SUMMARY_LENGTH) + "..." : value;
+    }
+
+    private record ProcessOutcome(int toolCallsExecuted, PendingApproval pendingApproval) {
     }
 }

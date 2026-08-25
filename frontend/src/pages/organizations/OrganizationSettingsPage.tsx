@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { useCurrentOrganization } from '../../hooks/useCurrentOrganization'
 import { useAsync } from '../../hooks/useAsync'
 import { dashboardApi } from '../../api/dashboard'
@@ -7,16 +8,36 @@ import { Tabs } from '../../components/ui/Tabs'
 import { GeneralSettingsTab } from './GeneralSettingsTab'
 import { MembersSettingsTab } from './MembersSettingsTab'
 import { QuotaSettingsTab } from './QuotaSettingsTab'
+import { CalendarIntegrationTab } from './CalendarIntegrationTab'
+import { CrmIntegrationTab } from './CrmIntegrationTab'
+import { EmailIntegrationTab } from './EmailIntegrationTab'
+import { WhatsAppIntegrationTab } from './WhatsAppIntegrationTab'
+import { VoiceIntegrationTab } from './VoiceIntegrationTab'
+import { BillingTab } from './BillingTab'
 
 const TABS = [
   { key: 'general', label: 'General' },
   { key: 'members', label: 'Members' },
   { key: 'quota', label: 'Quota' },
+  { key: 'billing', label: 'Billing' },
+  { key: 'integrations', label: 'Integrations' },
 ]
 
 export function OrganizationSettingsPage() {
   const { organizationId, organization } = useCurrentOrganization()
-  const [activeTab, setActiveTab] = useState('general')
+  const [searchParams] = useSearchParams()
+  // The Google Calendar / HubSpot OAuth callbacks redirect back to this exact page with
+  // ?googleCalendar=connected|error / ?crm=connected|error -- land on the Integrations tab so
+  // that result is visible immediately, instead of the customer having to find it themselves
+  // after the redirect. Stripe Checkout redirects back with ?checkout=success|cancel -- same
+  // reasoning, landing on the Billing tab instead.
+  const [activeTab, setActiveTab] = useState(
+    searchParams.has('googleCalendar') || searchParams.has('crm')
+      ? 'integrations'
+      : searchParams.has('checkout')
+        ? 'billing'
+        : 'general',
+  )
 
   // currentUserRole isn't exposed by GET /api/organizations/{id}, only by the dashboard overview
   // -- reused here rather than adding a new backend endpoint, purely to drive frontend-only
@@ -36,6 +57,16 @@ export function OrganizationSettingsPage() {
       {activeTab === 'general' && <GeneralSettingsTab organization={organization} canManage={canManage} />}
       {activeTab === 'members' && <MembersSettingsTab organizationId={organization.id} canManage={canManage} />}
       {activeTab === 'quota' && <QuotaSettingsTab organizationId={organization.id} canManage={canManage} />}
+      {activeTab === 'billing' && <BillingTab organizationId={organization.id} canManage={canManage} />}
+      {activeTab === 'integrations' && (
+        <>
+          <CalendarIntegrationTab organizationId={organization.id} canManage={canManage} />
+          <CrmIntegrationTab organizationId={organization.id} canManage={canManage} />
+          <EmailIntegrationTab organizationId={organization.id} />
+          <WhatsAppIntegrationTab organizationId={organization.id} canManage={canManage} />
+          <VoiceIntegrationTab organizationId={organization.id} canManage={canManage} />
+        </>
+      )}
     </div>
   )
 }

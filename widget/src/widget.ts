@@ -218,11 +218,22 @@ export class ChatWidget {
       const response = await sendChatMessage(this.config.publicId, this.conversationId, text)
       this.conversationId = response.conversationId
       saveConversationId(this.config.publicId, response.conversationId)
-      this.appendMessage({
-        id: response.message.id,
-        role: 'ASSISTANT',
-        content: response.message.content,
-      })
+      if (response.state === 'COMPLETED' && response.message) {
+        this.appendMessage({
+          id: response.message.id,
+          role: 'ASSISTANT',
+          content: response.message.content,
+        })
+      } else {
+        // APPROVAL_REQUIRED/FAILED never carry a tool name or arguments -- only this generic,
+        // pre-approved-safe text (see ChatResponse's Javadoc on the backend). There is nothing
+        // else for the widget to poll or wait on here; the visitor simply sees this message.
+        this.appendMessage({
+          id: `system-${Date.now()}`,
+          role: 'ASSISTANT',
+          content: response.safeMessage ?? "I'll get back to you on that shortly.",
+        })
+      }
     } catch (error) {
       const message =
         error instanceof WidgetApiError && error.status !== 500

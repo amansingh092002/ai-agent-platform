@@ -36,6 +36,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
     private static final AntPathMatcher PATH_MATCHER = new AntPathMatcher();
     private static final String PUBLIC_CHAT_PATTERN = "/api/public/agents/*/chat";
     private static final String WIDGET_CHAT_PATTERN = "/api/public/widgets/*/chat";
+    private static final String WHATSAPP_WEBHOOK_PATTERN = "/api/public/whatsapp/webhook";
+    private static final String VOICE_WEBHOOK_PATTERN = "/api/public/voice/*";
 
     private final RateLimiter rateLimiter;
     private final RateLimitProperties properties;
@@ -98,6 +100,17 @@ public class RateLimitFilter extends OncePerRequestFilter {
             // "public-chat"'s (different key prefix), and the id extracted below is the widget's
             // publicId, not an agentId -- one widget's abuse never throttles another's visitors.
             return toRule("widget-chat", properties.getPublicChat(), true);
+        }
+        if (WHATSAPP_WEBHOOK_PATTERN.equals(path)) {
+            // Keyed per client IP only (see app.rate-limit.whatsapp-webhook's own comment in
+            // application.yaml) -- Meta's payload isn't parsed at this filter layer, so there is
+            // no per-tenant id to key on the way public-chat/widget-chat key on agentId/publicId.
+            return toRule("whatsapp-webhook", properties.getWhatsappWebhook(), false);
+        }
+        if (PATH_MATCHER.match(VOICE_WEBHOOK_PATTERN, path)) {
+            // Same reasoning as whatsapp-webhook -- keyed per client IP only (Twilio's own IPs),
+            // covers every /api/public/voice/* endpoint (incoming/gather/status/outbound-connected).
+            return toRule("voice-webhook", properties.getVoiceWebhook(), false);
         }
         return null;
     }

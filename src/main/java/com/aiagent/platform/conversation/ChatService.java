@@ -5,46 +5,43 @@ import com.aiagent.platform.agent.AgentNotActiveException;
 import com.aiagent.platform.agent.AgentNotFoundException;
 import com.aiagent.platform.agent.AgentRepository;
 import com.aiagent.platform.agent.AgentStatus;
-import com.aiagent.platform.common.web.CorrelationIdFilter;
-import com.aiagent.platform.knowledge.RetrievalService;
-import com.aiagent.platform.knowledge.RetrievedContext;
+import com.aiagent.platform.approval.ApprovalService;
+import com.aiagent.platform.conversation.dto.ChatState;
 import com.aiagent.platform.llm.LlmCompletionResponse;
 import com.aiagent.platform.llm.LlmMessage;
 import com.aiagent.platform.llm.LlmMessageRole;
-import com.aiagent.platform.llm.LlmUsageGuard;
 import com.aiagent.platform.tool.AgentRuntime;
+import com.aiagent.platform.tool.AgentRuntimeResult;
+import com.aiagent.platform.trace.AgentTraceExecutionType;
+import com.aiagent.platform.trace.AgentTraceStatus;
+import com.aiagent.platform.trace.TraceRecorder;
+import com.aiagent.platform.trace.TraceStepType;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.slf4j.MDC;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Orchestrates the public chat flow: resolve agent -> check ACTIVE -> load/create conversation
- * -> verify conversation ownership -> load bounded history -> retrieve grounded knowledge
- * context (if the agent has any knowledge bases attached, see {@link RetrievalService}) -> run
- * the {@link AgentRuntime} tool-calling loop (which itself calls {@link LlmUsageGuard} -- quota
- * checking and the actual provider call -- once per round-trip) -> persist both messages ->
- * return. There is still only one pipeline: {@link AgentRuntime} is an orchestration layer in
- * front of the same {@link LlmUsageGuard} every request already went through, not a second one.
- * An agent with no knowledge bases attached goes through this pipeline with retrieval
- * short-circuiting to an empty result on its very first check (see {@link
- * RetrievalService#retrieve}) and with zero tools offered (see {@code AgentRuntime}'s Javadoc),
- * producing byte-for-byte the same {@link com.aiagent.platform.llm.LlmCompletionRequest} it
- * always did.
+ * -> verify conversation ownership -> build bounded context (history, memory, knowledge -- see
+ * {@link ConversationContextBuilder}) -> run the {@link AgentRuntime} tool-calling loop (which
+ * itself calls {@code LlmUsageGuard} -- quota checking and the actual provider call -- once per
+ * round-trip) -> persist both messages -> return. There is still only one pipeline: {@link
+ * AgentRuntime} is an orchestration layer in front of the same {@code LlmUsageGuard} every
+ * request already went through, not a second one. An agent with no knowledge bases attached and
+ * no stored memory goes through this pipeline with both context builders short-circuiting to an
+ * empty result and with zero tools offered (see {@code AgentRuntime}'s Javadoc), producing
+ * byte-for-byte the same {@link com.aiagent.platform.llm.LlmCompletionRequest} it always did.
  *
- * <p>A retrieval failure (e.g. the embedding provider is unreachable) never fails the whole chat
- * request -- it is logged server-side (with the request's correlation id) and the conversation
- * simply proceeds without grounded context, exactly as if the agent had no knowledge bases
- * attached for this one message. Basic chat must keep working even when RAG-specific
- * infrastructure is degraded.
+ * <p>A memory or knowledge retrieval failure (e.g. the embedding provider is unreachable) never
+ * fails the whole chat request -- see {@link ConversationContextBuilder}'s Javadoc -- it is
+ * logged server-side (with the request's correlation id) and the conversation simply proceeds
+ * without that context, exactly as if the agent had no knowledge bases/stored memory for this one
+ * message. Basic chat must keep working even when RAG/memory-specific infrastructure is degraded.
  *
  * <p><strong>Transaction boundaries:</strong> deliberately NOT a single {@code @Transactional}
  * method. {@link #sendMessage} uses an injected {@link TransactionTemplate} for exactly two
@@ -74,67 +71,107 @@ public class ChatService {
 
     private static final Logger log = LoggerFactory.getLogger(ChatService.class);
 
+    /** Deliberately generic -- never names the tool, the agent's action, or any argument value; both the dashboard chat and the public widget surface exactly this same text (see {@code ChatResponse}'s Javadoc). */
+    private static final String APPROVAL_PENDING_MESSAGE =
+            "This request needs a quick review before it can be completed. You'll see the result here once it's approved.";
+
     private final AgentRepository agentRepository;
     private final ConversationRepository conversationRepository;
     private final ConversationMessageRepository conversationMessageRepository;
     private final AgentRuntime agentRuntime;
-    private final RetrievalService retrievalService;
+    private final ApprovalService approvalService;
+    private final ConversationContextBuilder contextBuilder;
+    private final TraceRecorder traceRecorder;
     private final TransactionTemplate transactionTemplate;
-    private final int maxHistoryMessages;
 
     public ChatService(
             AgentRepository agentRepository,
             ConversationRepository conversationRepository,
             ConversationMessageRepository conversationMessageRepository,
             AgentRuntime agentRuntime,
-            RetrievalService retrievalService,
-            PlatformTransactionManager transactionManager,
-            @Value("${app.chat.max-history-messages:20}") int maxHistoryMessages) {
+            ApprovalService approvalService,
+            ConversationContextBuilder contextBuilder,
+            TraceRecorder traceRecorder,
+            PlatformTransactionManager transactionManager) {
         this.agentRepository = agentRepository;
         this.conversationRepository = conversationRepository;
         this.conversationMessageRepository = conversationMessageRepository;
         this.agentRuntime = agentRuntime;
-        this.retrievalService = retrievalService;
+        this.approvalService = approvalService;
+        this.contextBuilder = contextBuilder;
+        this.traceRecorder = traceRecorder;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
-        this.maxHistoryMessages = maxHistoryMessages;
     }
 
     public ChatResult sendMessage(UUID agentId, UUID conversationId, String userMessageContent) {
+        return sendMessage(agentId, conversationId, userMessageContent, false);
+    }
+
+    /**
+     * {@code dryRun=true} is used ONLY by Phase L's evaluation runner and trace replay -- it
+     * routes every tool call this turn resolves to through a {@link
+     * com.aiagent.platform.tool.ToolExecutionContext} that costly/external tools must honor (see
+     * its Javadoc), and every real customer channel (widget, WhatsApp, voice's non-streaming
+     * fallback) keeps calling the 3-arg overload above, which is unaffected by anything below.
+     *
+     * <p><strong>Trace recording (Phase L):</strong> best-effort, via {@link #traceRecorder} --
+     * see its Javadoc for why a trace write failure never surfaces here. Memory/RAG retrieval
+     * timing is measured directly around the two existing {@link #contextBuilder} calls below
+     * (no change to {@link ConversationContextBuilder} itself); LLM/tool round-trip steps come
+     * back attached to {@code runtimeResult} (see {@link AgentRuntimeResult#steps()}).
+     */
+    public ChatResult sendMessage(UUID agentId, UUID conversationId, String userMessageContent, boolean dryRun) {
         PreparedChat prepared = transactionTemplate.execute(status -> prepare(agentId, conversationId));
+
+        UUID traceId = traceRecorder.startTrace(
+                prepared.agent().getOrganizationId(), agentId, prepared.conversation().getId(), prepared.conversation().getChannel(),
+                dryRun ? AgentTraceExecutionType.EVALUATION : AgentTraceExecutionType.CHAT, null);
+        traceRecorder.recordStep(traceId, TraceStepType.REQUEST, "user_message", true, 0, userMessageContent, null, null);
 
         List<LlmMessage> messages = new ArrayList<>(prepared.history());
         messages.add(new LlmMessage(LlmMessageRole.USER, userMessageContent));
 
-        String knowledgeContext = retrieveKnowledgeContext(prepared.agent(), userMessageContent);
+        long memoryStart = System.nanoTime();
+        String memoryContext = contextBuilder.buildMemoryContext(prepared.agent(), prepared.conversation());
+        traceRecorder.recordStep(traceId, TraceStepType.MEMORY_RETRIEVAL, "memory_context", true, elapsedMillis(memoryStart), null, memoryContext, null);
 
-        LlmCompletionResponse response =
-                agentRuntime.execute(prepared.agent(), prepared.conversation(), messages, knowledgeContext);
+        long ragStart = System.nanoTime();
+        String knowledgeContext = contextBuilder.buildKnowledgeContext(prepared.agent(), userMessageContent);
+        traceRecorder.recordStep(traceId, TraceStepType.RAG_RETRIEVAL, "knowledge_context", true, elapsedMillis(ragStart), userMessageContent, knowledgeContext, null);
+
+        AgentRuntimeResult runtimeResult;
+        try {
+            runtimeResult = agentRuntime.execute(prepared.agent(), prepared.conversation(), messages, memoryContext, knowledgeContext, dryRun);
+        } catch (RuntimeException ex) {
+            traceRecorder.finalizeTrace(traceId, AgentTraceStatus.FAILED, ex.getClass().getSimpleName(), "The agent failed to produce a response.");
+            throw ex;
+        }
+        traceRecorder.recordRuntimeSteps(traceId, runtimeResult.steps());
+
+        if (runtimeResult.isPendingApproval()) {
+            UUID approvalId = approvalService.createApprovalRequest(runtimeResult.pendingApproval(), traceId);
+            // The user's message genuinely was received and is legitimately paused for human
+            // review -- not a failure -- so, unlike the ordinary failure path below (which never
+            // persists anything, letting the visitor safely retry), it is saved now. The
+            // assistant's reply is persisted later, whenever the human decision resolves this
+            // approval (see ApprovalService), using the exact same persistAssistantMessage this
+            // class uses for its own normal completions.
+            transactionTemplate.executeWithoutResult(
+                    status -> persistUserMessage(prepared.conversation().getId(), userMessageContent));
+            traceRecorder.finalizeTrace(traceId, AgentTraceStatus.APPROVAL_PAUSED, null, null);
+            return ChatResult.approvalRequired(prepared.conversation().getId(), approvalId, APPROVAL_PENDING_MESSAGE, traceId);
+        }
 
         ConversationMessage assistantMessage = transactionTemplate.execute(
-                status -> persist(prepared.conversation().getId(), userMessageContent, response));
+                status -> persistBoth(prepared.conversation().getId(), userMessageContent, runtimeResult.response()));
+        traceRecorder.recordStep(traceId, TraceStepType.FINAL_RESPONSE, "assistant_message", true, 0, null, runtimeResult.response().text(), null);
+        traceRecorder.finalizeTrace(traceId, AgentTraceStatus.COMPLETED, null, null);
 
-        return new ChatResult(prepared.conversation().getId(), assistantMessage);
+        return ChatResult.completed(prepared.conversation().getId(), assistantMessage, traceId);
     }
 
-    /**
-     * Never lets a RAG-specific failure take down basic chat -- see the class Javadoc. Runs
-     * outside any transaction, same as the LLM completion call itself: it may perform a query
-     * embedding call (a network round-trip for {@code OpenAiEmbeddingProvider}) and a DB-only
-     * vector search.
-     */
-    private String retrieveKnowledgeContext(Agent agent, String userMessageContent) {
-        try {
-            RetrievedContext context = retrievalService.retrieve(agent.getOrganizationId(), agent.getId(), userMessageContent);
-            return context.isEmpty() ? null : context.toPromptBlock();
-        } catch (RuntimeException ex) {
-            log.error(
-                    "Knowledge retrieval failed for agentId={} organizationId={} requestId={}; continuing without grounded context",
-                    agent.getId(),
-                    agent.getOrganizationId(),
-                    MDC.get(CorrelationIdFilter.MDC_KEY),
-                    ex);
-            return null;
-        }
+    private long elapsedMillis(long startNanos) {
+        return (System.nanoTime() - startNanos) / 1_000_000;
     }
 
     private PreparedChat prepare(UUID agentId, UUID conversationId) {
@@ -146,7 +183,7 @@ public class ChatService {
         Conversation conversation =
                 conversationId != null ? resolveExistingConversation(conversationId, agent) : createConversation(agent);
 
-        return new PreparedChat(agent, conversation, loadHistory(conversation.getId()));
+        return new PreparedChat(agent, conversation, contextBuilder.loadHistory(conversation.getId()));
     }
 
     private Conversation resolveExistingConversation(UUID conversationId, Agent agent) {
@@ -169,33 +206,20 @@ public class ChatService {
         return conversationRepository.save(conversation);
     }
 
-    /** Bounded by {@code app.chat.max-history-messages}: a long-running conversation must never send unlimited history to the provider. */
-    private List<LlmMessage> loadHistory(UUID conversationId) {
-        List<ConversationMessage> recentDescending = conversationMessageRepository
-                .findByConversationIdOrderBySequenceNumberDesc(conversationId, PageRequest.of(0, maxHistoryMessages));
-        List<ConversationMessage> chronological = new ArrayList<>(recentDescending);
-        Collections.reverse(chronological);
-        return chronological.stream().map(this::toLlmMessage).toList();
+    private ConversationMessage persistBoth(UUID conversationId, String userMessageContent, LlmCompletionResponse response) {
+        persistUserMessage(conversationId, userMessageContent);
+        return persistAssistantMessage(conversationId, response);
     }
 
-    private LlmMessage toLlmMessage(ConversationMessage message) {
-        LlmMessageRole role =
-                switch (message.getRole()) {
-                    case USER -> LlmMessageRole.USER;
-                    case ASSISTANT -> LlmMessageRole.ASSISTANT;
-                    case SYSTEM -> throw new IllegalStateException(
-                            "SYSTEM-role conversation messages are never persisted or sent as history in this phase");
-                };
-        return new LlmMessage(role, message.getContent());
-    }
-
-    private ConversationMessage persist(UUID conversationId, String userMessageContent, LlmCompletionResponse response) {
+    private void persistUserMessage(UUID conversationId, String userMessageContent) {
         ConversationMessage userMessage = new ConversationMessage();
         userMessage.setConversationId(conversationId);
         userMessage.setRole(ConversationMessageRole.USER);
         userMessage.setContent(userMessageContent);
         conversationMessageRepository.save(userMessage);
+    }
 
+    private ConversationMessage persistAssistantMessage(UUID conversationId, LlmCompletionResponse response) {
         ConversationMessage assistantMessage = new ConversationMessage();
         assistantMessage.setConversationId(conversationId);
         assistantMessage.setRole(ConversationMessageRole.ASSISTANT);
@@ -204,7 +228,24 @@ public class ChatService {
         return conversationMessageRepository.save(assistantMessage);
     }
 
-    public record ChatResult(UUID conversationId, ConversationMessage assistantMessage) {
+    /** {@code traceId} (Phase L) is nullable and purely observational -- see {@link TraceRecorder}'s Javadoc; every pre-existing caller keeps working via the two 5-arg factories below, which default it to {@code null}. */
+    public record ChatResult(UUID conversationId, ChatState state, ConversationMessage assistantMessage, UUID approvalId, String safeMessage, UUID traceId) {
+
+        public static ChatResult completed(UUID conversationId, ConversationMessage assistantMessage) {
+            return new ChatResult(conversationId, ChatState.COMPLETED, assistantMessage, null, null, null);
+        }
+
+        public static ChatResult completed(UUID conversationId, ConversationMessage assistantMessage, UUID traceId) {
+            return new ChatResult(conversationId, ChatState.COMPLETED, assistantMessage, null, null, traceId);
+        }
+
+        public static ChatResult approvalRequired(UUID conversationId, UUID approvalId, String safeMessage) {
+            return new ChatResult(conversationId, ChatState.APPROVAL_REQUIRED, null, approvalId, safeMessage, null);
+        }
+
+        public static ChatResult approvalRequired(UUID conversationId, UUID approvalId, String safeMessage, UUID traceId) {
+            return new ChatResult(conversationId, ChatState.APPROVAL_REQUIRED, null, approvalId, safeMessage, traceId);
+        }
     }
 
     private record PreparedChat(Agent agent, Conversation conversation, List<LlmMessage> history) {

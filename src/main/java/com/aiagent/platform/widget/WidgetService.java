@@ -3,6 +3,8 @@ package com.aiagent.platform.widget;
 import com.aiagent.platform.agent.Agent;
 import com.aiagent.platform.agent.AgentNotFoundException;
 import com.aiagent.platform.agent.AgentRepository;
+import com.aiagent.platform.billing.BillingCapability;
+import com.aiagent.platform.billing.PlanLimitService;
 import com.aiagent.platform.organization.OrganizationMember;
 import com.aiagent.platform.organization.OrganizationMembershipService;
 import com.aiagent.platform.widget.dto.UpdateWidgetConfigRequest;
@@ -35,16 +37,19 @@ public class WidgetService {
     private final AgentRepository agentRepository;
     private final WidgetConfigRepository widgetConfigRepository;
     private final String widgetBaseUrl;
+    private final PlanLimitService planLimitService;
 
     public WidgetService(
             OrganizationMembershipService organizationMembershipService,
             AgentRepository agentRepository,
             WidgetConfigRepository widgetConfigRepository,
-            @Value("${app.widget.base-url}") String widgetBaseUrl) {
+            @Value("${app.widget.base-url}") String widgetBaseUrl,
+            PlanLimitService planLimitService) {
         this.organizationMembershipService = organizationMembershipService;
         this.agentRepository = agentRepository;
         this.widgetConfigRepository = widgetConfigRepository;
         this.widgetBaseUrl = widgetBaseUrl;
+        this.planLimitService = planLimitService;
     }
 
     @Transactional(readOnly = true)
@@ -74,6 +79,12 @@ public class WidgetService {
     @Transactional
     public WidgetConfigResponse setEnabled(UUID organizationId, UUID agentId, Long userId, boolean enabled) {
         WidgetConfig widget = resolveForWrite(organizationId, agentId, userId);
+        if (enabled) {
+            // Only enabling is plan-gated -- disabling an already-configured widget must always
+            // be allowed regardless of plan (e.g. after a downgrade), matching this phase's own
+            // "never destroy/block existing configuration on downgrade" requirement.
+            planLimitService.requireCapability(organizationId, BillingCapability.WIDGET);
+        }
         widget.setEnabled(enabled);
         return toResponse(widgetConfigRepository.save(widget));
     }

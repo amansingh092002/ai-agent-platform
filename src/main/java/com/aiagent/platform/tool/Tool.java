@@ -19,6 +19,12 @@ public interface Tool {
     ToolDefinition definition();
 
     /**
+     * Admin/frontend metadata (display name, category, risk level, configuration schema) --
+     * see {@link ToolMetadata}'s Javadoc for why this is kept separate from {@link #definition()}.
+     */
+    ToolMetadata metadata();
+
+    /**
      * Must not throw for ordinary failure conditions (nothing found, a downstream dependency
      * unavailable, etc.) -- return {@link ToolExecutionOutcome#failure} instead, matching {@code
      * LlmProvider#complete}'s equivalent "don't throw for normal failures" convention. Genuinely

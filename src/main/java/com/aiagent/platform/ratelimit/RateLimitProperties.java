@@ -21,6 +21,8 @@ public class RateLimitProperties {
     private Limit register = new Limit(10, 60);
     private Limit forgotPassword = new Limit(10, 60);
     private Limit publicChat = new Limit(30, 60);
+    private Limit whatsappWebhook = new Limit(120, 60);
+    private Limit voiceWebhook = new Limit(300, 60);
 
     public boolean isEnabled() {
         return enabled;
@@ -60,6 +62,22 @@ public class RateLimitProperties {
 
     public void setPublicChat(Limit publicChat) {
         this.publicChat = publicChat;
+    }
+
+    public Limit getWhatsappWebhook() {
+        return whatsappWebhook;
+    }
+
+    public void setWhatsappWebhook(Limit whatsappWebhook) {
+        this.whatsappWebhook = whatsappWebhook;
+    }
+
+    public Limit getVoiceWebhook() {
+        return voiceWebhook;
+    }
+
+    public void setVoiceWebhook(Limit voiceWebhook) {
+        this.voiceWebhook = voiceWebhook;
     }
 
     /** One endpoint's configured {@code maxRequests} per {@code windowSeconds}. */

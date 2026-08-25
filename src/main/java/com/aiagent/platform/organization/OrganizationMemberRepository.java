@@ -46,6 +46,9 @@ public interface OrganizationMemberRepository extends JpaRepository<Organization
 
     long countByOrganizationIdAndRole_NameAndStatus(UUID organizationId, String roleName, MembershipStatus status);
 
+    /** Used by {@code PlanLimitService#requireTeamMemberCreationAllowed}. */
+    long countByOrganizationIdAndStatus(UUID organizationId, MembershipStatus status);
+
     /**
      * Row-locks every matching membership ({@code SELECT ... FOR UPDATE}) instead of just
      * counting them. Used exclusively for the "is this the organization's last active owner"

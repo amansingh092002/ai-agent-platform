@@ -44,6 +44,11 @@ class ToolExecutorTest {
             }
 
             @Override
+            public ToolMetadata metadata() {
+                return new ToolMetadata(name, ToolCategory.UTILITY, ToolRiskLevel.LOW_RISK, false, null);
+            }
+
+            @Override
             public ToolExecutionOutcome execute(JsonNode arguments, ToolExecutionContext ctx) {
                 return behavior.apply(arguments);
             }

@@ -16,6 +16,8 @@ public interface UserRepository extends JpaRepository<User, UUID> {
 
     Optional<User> findByEmail(String email);
 
+    Optional<User> findByNumericId(Long numericId);
+
     /** Used for login (accepts either identifier) by {@link CustomUserDetailsService}. */
     @Query("select u from User u where u.username = :usernameOrEmail or u.email = :usernameOrEmail")
     Optional<User> findByUsernameOrEmail(@Param("usernameOrEmail") String usernameOrEmail);

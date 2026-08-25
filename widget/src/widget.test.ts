@@ -73,7 +73,10 @@ describe('ChatWidget', () => {
   it('sends a message and renders the assistant reply', async () => {
     const response: ChatResponse = {
       conversationId: 'conv-1',
+      state: 'COMPLETED',
       message: { id: 'msg-1', role: 'ASSISTANT', content: 'Hello there!', createdAt: '2026-01-01T00:00:00' },
+      approvalId: null,
+      safeMessage: null,
     }
     fetchMock.mockResolvedValueOnce({ ok: true, json: async () => response })
 
@@ -114,7 +117,10 @@ describe('ChatWidget', () => {
       ok: true,
       json: async () => ({
         conversationId: 'conv-1',
+        state: 'COMPLETED',
         message: { id: 'm1', role: 'ASSISTANT', content: 'ok', createdAt: '2026-01-01T00:00:00' },
+        approvalId: null,
+        safeMessage: null,
       }),
     })
 
@@ -169,6 +175,30 @@ describe('ChatWidget', () => {
     })
   })
 
+  it('shows the safe message and never crashes when a tool call needs human approval', async () => {
+    const response: ChatResponse = {
+      conversationId: 'conv-1',
+      state: 'APPROVAL_REQUIRED',
+      message: null,
+      approvalId: 'approval-1',
+      safeMessage: 'This request needs a quick review before it can be completed.',
+    }
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => response })
+
+    widget = new ChatWidget(CONFIG)
+    query<HTMLTextAreaElement>(widget, '.aap-input').value = 'Book me for Saturday at 4pm'
+    query<HTMLButtonElement>(widget, '.aap-send-button').click()
+
+    await vi.waitFor(() => {
+      const assistantMessages = widget!.root.querySelectorAll('.aap-message[data-role="ASSISTANT"]')
+      expect(assistantMessages).toHaveLength(1)
+      expect(assistantMessages[0].textContent).toBe('This request needs a quick review before it can be completed.')
+    })
+    // Never exposed to the visitor: no tool name, no approvalId, no internal state.
+    expect(widget!.root.textContent).not.toContain('approval-1')
+    expect(widget!.root.textContent).not.toContain('book_appointment')
+  })
+
   it('does not send a blank message', () => {
     widget = new ChatWidget(CONFIG)
     query<HTMLTextAreaElement>(widget, '.aap-input').value = '   '
@@ -180,7 +210,10 @@ describe('ChatWidget', () => {
   it('persists and reuses the conversation id across widget instances (same publicId)', async () => {
     const response: ChatResponse = {
       conversationId: 'conv-persisted',
+      state: 'COMPLETED',
       message: { id: 'm1', role: 'ASSISTANT', content: 'ok', createdAt: '2026-01-01T00:00:00' },
+      approvalId: null,
+      safeMessage: null,
     }
     fetchMock.mockResolvedValueOnce({ ok: true, json: async () => response })
 
@@ -208,12 +241,15 @@ describe('ChatWidget', () => {
   it('never renders assistant content as HTML', async () => {
     const response: ChatResponse = {
       conversationId: 'conv-1',
+      state: 'COMPLETED',
       message: {
         id: 'm1',
         role: 'ASSISTANT',
         content: '<img src=x onerror="window.__xss=true">',
         createdAt: '2026-01-01T00:00:00',
       },
+      approvalId: null,
+      safeMessage: null,
     }
     fetchMock.mockResolvedValueOnce({ ok: true, json: async () => response })
 

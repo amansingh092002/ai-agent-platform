@@ -12,6 +12,8 @@ import { formatDateTime } from '../../utils/formatters'
 import { toFriendlyError } from '../../utils/errors'
 import { AgentConfigurationTab } from './AgentConfigurationTab'
 import { AgentKnowledgeBasesTab } from './AgentKnowledgeBasesTab'
+import { AgentToolsTab } from './AgentToolsTab'
+import { AgentMemoryTab } from './AgentMemoryTab'
 import { AgentUsageTab } from './AgentUsageTab'
 import { AgentConversationsTab } from './AgentConversationsTab'
 import { AgentWidgetTab } from './AgentWidgetTab'
@@ -22,6 +24,8 @@ const TABS = [
   { key: 'overview', label: 'Overview' },
   { key: 'configuration', label: 'Configuration' },
   { key: 'knowledge', label: 'Knowledge Bases' },
+  { key: 'tools', label: 'Tools' },
+  { key: 'memory', label: 'Memory' },
   { key: 'usage', label: 'Usage' },
   { key: 'conversations', label: 'Conversations' },
   { key: 'widget', label: 'Widget' },
@@ -59,6 +63,8 @@ export function AgentDetailPage() {
             {activeTab === 'knowledge' && (
               <AgentKnowledgeBasesTab organizationId={organizationId!} agentId={currentAgent.id} />
             )}
+            {activeTab === 'tools' && <AgentToolsTab organizationId={organizationId!} agentId={currentAgent.id} />}
+            {activeTab === 'memory' && <AgentMemoryTab organizationId={organizationId!} agentId={currentAgent.id} />}
             {activeTab === 'usage' && <AgentUsageTab organizationId={organizationId!} agentId={currentAgent.id} />}
             {activeTab === 'conversations' && (
               <AgentConversationsTab organizationId={organizationId!} agentId={currentAgent.id} />

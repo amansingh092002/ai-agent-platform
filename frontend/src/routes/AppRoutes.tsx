@@ -18,6 +18,8 @@ import { KnowledgeBaseListPage } from '../pages/knowledge/KnowledgeBaseListPage'
 import { KnowledgeBaseDetailPage } from '../pages/knowledge/KnowledgeBaseDetailPage'
 import { ConversationListPage } from '../pages/conversations/ConversationListPage'
 import { ConversationDetailPage } from '../pages/conversations/ConversationDetailPage'
+import { CallsListPage } from '../pages/calls/CallsListPage'
+import { ApprovalsListPage } from '../pages/approvals/ApprovalsListPage'
 import { UsagePage } from '../pages/UsagePage'
 import { NotFoundPage } from '../pages/NotFoundPage'
 
@@ -52,7 +54,9 @@ export function AppRoutes() {
               path="/organizations/:organizationId/conversations/:conversationId"
               element={<ConversationDetailPage />}
             />
+            <Route path="/organizations/:organizationId/calls" element={<CallsListPage />} />
             <Route path="/organizations/:organizationId/usage" element={<UsagePage />} />
+            <Route path="/organizations/:organizationId/approvals" element={<ApprovalsListPage />} />
           </Route>
         </Route>
       </Route>

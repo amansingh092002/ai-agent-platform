@@ -1,0 +1,9 @@
+package com.aiagent.platform.voice.dto;
+
+import com.aiagent.platform.voice.OutboundCallPurpose;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import java.util.UUID;
+
+public record CallNowRequest(@NotNull UUID agentId, @NotBlank String phoneNumber, String customerIdentity, @NotNull OutboundCallPurpose purpose) {
+}

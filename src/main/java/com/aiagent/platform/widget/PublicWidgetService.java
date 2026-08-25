@@ -1,8 +1,7 @@
 package com.aiagent.platform.widget;
 
+import com.aiagent.platform.conversation.ChatResponseMapper;
 import com.aiagent.platform.conversation.ChatService;
-import com.aiagent.platform.conversation.ConversationMessage;
-import com.aiagent.platform.conversation.dto.ChatMessageResponse;
 import com.aiagent.platform.conversation.dto.ChatResponse;
 import com.aiagent.platform.widget.dto.PublicWidgetConfigResponse;
 import com.aiagent.platform.widget.dto.WidgetChatRequest;
@@ -67,13 +66,7 @@ public class PublicWidgetService {
 
         ChatService.ChatResult result =
                 chatService.sendMessage(widget.getAgentId(), request.conversationId(), request.message());
-        ConversationMessage assistantMessage = result.assistantMessage();
-        ChatMessageResponse messageResponse = new ChatMessageResponse(
-                assistantMessage.getId(),
-                assistantMessage.getRole().name(),
-                assistantMessage.getContent(),
-                assistantMessage.getCreatedAt());
-        return new ChatResponse(result.conversationId(), messageResponse);
+        return ChatResponseMapper.toResponse(result);
     }
 
     /**

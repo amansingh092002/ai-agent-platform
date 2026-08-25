@@ -1,5 +1,6 @@
 package com.aiagent.platform.knowledge;
 
+import com.aiagent.platform.billing.PlanLimitService;
 import com.aiagent.platform.common.web.CorrelationIdFilter;
 import com.aiagent.platform.knowledge.dto.KnowledgeDocumentResponse;
 import com.aiagent.platform.knowledge.embedding.EmbeddingProvider;
@@ -67,6 +68,7 @@ public class KnowledgeDocumentService {
     private final EmbeddingProvider embeddingProvider;
     private final TransactionTemplate transactionTemplate;
     private final long maxFileSizeBytes;
+    private final PlanLimitService planLimitService;
 
     public KnowledgeDocumentService(
             OrganizationMembershipService organizationMembershipService,
@@ -80,7 +82,8 @@ public class KnowledgeDocumentService {
             TextChunker textChunker,
             EmbeddingProvider embeddingProvider,
             PlatformTransactionManager transactionManager,
-            @Value("${app.knowledge.upload.max-file-size-bytes:10485760}") long maxFileSizeBytes) {
+            @Value("${app.knowledge.upload.max-file-size-bytes:10485760}") long maxFileSizeBytes,
+            PlanLimitService planLimitService) {
         this.organizationMembershipService = organizationMembershipService;
         this.knowledgeBaseRepository = knowledgeBaseRepository;
         this.knowledgeDocumentRepository = knowledgeDocumentRepository;
@@ -93,6 +96,7 @@ public class KnowledgeDocumentService {
         this.embeddingProvider = embeddingProvider;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.maxFileSizeBytes = maxFileSizeBytes;
+        this.planLimitService = planLimitService;
     }
 
     public KnowledgeDocumentResponse uploadDocument(
@@ -108,6 +112,7 @@ public class KnowledgeDocumentService {
             OrganizationMember membership = organizationMembershipService.getActiveMembership(organizationId, userId);
             organizationMembershipService.requirePermission(membership, PERMISSION_KNOWLEDGE_MANAGE);
             organizationMembershipService.requireActiveOrganization(membership.getOrganization());
+            planLimitService.requireDocumentUploadAllowed(organizationId);
             return requireKnowledgeBase(organizationId, knowledgeBaseId);
         });
 

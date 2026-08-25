@@ -2,10 +2,12 @@ import { NavLink, useParams } from 'react-router-dom'
 import { useOrganizations } from '../../context/OrganizationsContext'
 import {
   AgentIcon,
+  ApprovalIcon,
   ConversationIcon,
   KnowledgeBaseIcon,
   OrganizationIcon,
   OverviewIcon,
+  PhoneIcon,
   SettingsIcon,
   UsageIcon,
 } from '../ui/icons'
@@ -27,6 +29,8 @@ export function Sidebar({ isOpen, onNavigate }: SidebarProps) {
         { to: `/organizations/${activeOrgId}/agents`, label: 'Agents', icon: AgentIcon },
         { to: `/organizations/${activeOrgId}/knowledge-bases`, label: 'Knowledge Bases', icon: KnowledgeBaseIcon },
         { to: `/organizations/${activeOrgId}/conversations`, label: 'Conversations', icon: ConversationIcon },
+        { to: `/organizations/${activeOrgId}/calls`, label: 'Calls', icon: PhoneIcon },
+        { to: `/organizations/${activeOrgId}/approvals`, label: 'Approvals', icon: ApprovalIcon },
         { to: `/organizations/${activeOrgId}/usage`, label: 'Usage', icon: UsageIcon },
         { to: `/organizations/${activeOrgId}/settings`, label: 'Settings', icon: SettingsIcon },
       ]

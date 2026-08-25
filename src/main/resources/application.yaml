@@ -116,6 +116,198 @@ app:
     execution-timeout-seconds: ${TOOLS_EXECUTION_TIMEOUT_SECONDS:10}
     max-argument-size-bytes: ${TOOLS_MAX_ARGUMENT_SIZE_BYTES:4096}
     max-result-size-bytes: ${TOOLS_MAX_RESULT_SIZE_BYTES:8192}
+  approval:
+    # Human-in-the-Loop: how long a REQUIRE_APPROVAL tool call waits for a human decision before
+    # ToolPolicyEngine's pause becomes permanently unactionable (see ApprovalService -- expiry is
+    # checked lazily, on the next read/approve/reject of a PENDING row, not by a background job).
+    expiration-minutes: ${APP_APPROVAL_EXPIRATION_MINUTES:30}
+  memory:
+    # MemoryRetrievalService's two independent bounds -- the entire memory table is never injected
+    # into a prompt. Mirrors app.knowledge.retrieval's token-budget reasoning below; see the
+    # README's "Memory + Context Management" section for the full design.
+    max-memories-per-request: ${APP_MEMORY_MAX_MEMORIES_PER_REQUEST:10}
+    max-context-characters: ${APP_MEMORY_MAX_CONTEXT_CHARACTERS:2000}
+  calendar:
+    # Google Calendar integration (see GoogleCalendarApiClient/GoogleOAuthService). Deliberately
+    # NOT here: GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET/GOOGLE_REDIRECT_URI/APP_CALENDAR_ENCRYPTION_KEY
+    # -- those are read directly from the environment by the components that use them (never
+    # proxied through a property with a default), matching ANTHROPIC_API_KEY's established
+    # pattern, and are not required to start the app on any profile: an organization that never
+    # connects Google Calendar is entirely unaffected.
+    google:
+      auth-base-url: ${GOOGLE_OAUTH_AUTH_BASE_URL:https://accounts.google.com/o/oauth2/v2/auth}
+      token-base-url: ${GOOGLE_OAUTH_TOKEN_BASE_URL:https://oauth2.googleapis.com}
+      api-base-url: ${GOOGLE_CALENDAR_API_BASE_URL:https://www.googleapis.com}
+      connect-timeout-seconds: ${GOOGLE_CALENDAR_CONNECT_TIMEOUT_SECONDS:10}
+      read-timeout-seconds: ${GOOGLE_CALENDAR_READ_TIMEOUT_SECONDS:15}
+    oauth-state:
+      # How long a Connect Google Calendar attempt has to complete the round trip through Google's
+      # consent screen before its server-side state (see OAuthState) becomes unusable -- checked
+      # lazily at callback time, not by a background job (same convention as app.approval above).
+      expiration-minutes: ${APP_CALENDAR_OAUTH_STATE_EXPIRATION_MINUTES:10}
+  crm:
+    # HubSpot CRM integration (see HubSpotApiClient/HubSpotOAuthService) -- same convention as
+    # app.calendar.google above. Deliberately NOT here: HUBSPOT_CLIENT_ID/HUBSPOT_CLIENT_SECRET/
+    # HUBSPOT_REDIRECT_URI/APP_CRM_ENCRYPTION_KEY -- read directly from the environment, not
+    # required to start the app on any profile.
+    hubspot:
+      auth-base-url: ${HUBSPOT_OAUTH_AUTH_BASE_URL:https://app.hubspot.com/oauth/authorize}
+      token-base-url: ${HUBSPOT_OAUTH_TOKEN_BASE_URL:https://api.hubapi.com}
+      api-base-url: ${HUBSPOT_API_BASE_URL:https://api.hubapi.com}
+      connect-timeout-seconds: ${HUBSPOT_CONNECT_TIMEOUT_SECONDS:10}
+      read-timeout-seconds: ${HUBSPOT_READ_TIMEOUT_SECONDS:15}
+    oauth-state:
+      # Reuses the SAME oauth_states table/security mechanism as app.calendar.oauth-state above --
+      # see OAuthState's Javadoc for why this is a shared, provider-agnostic table.
+      expiration-minutes: ${APP_CRM_OAUTH_STATE_EXPIRATION_MINUTES:10}
+  email:
+    # SendEmailTool's own input caps -- an oversized or degenerate tool call must never produce an
+    # oversized outbound email. Distinct from app.mail.* below (server-wide SMTP wiring).
+    max-subject-length: ${APP_EMAIL_MAX_SUBJECT_LENGTH:200}
+    max-body-length: ${APP_EMAIL_MAX_BODY_LENGTH:5000}
+  trace:
+    # Agent Evaluation + Trace/Replay Platform (see TraceRecorder/TraceRetentionService).
+    # Postgres-only -- a scheduled job deletes agent_traces rows (and their agent_trace_steps,
+    # via ON DELETE CASCADE) older than this many days. <= 0 disables cleanup entirely.
+    retention-days: ${APP_TRACE_RETENTION_DAYS:90}
+  billing:
+    # Billing + Stripe Integration phase (see PlanLimits/BillingPlansProperties/PlanLimitService).
+    # Deliberately NOT here: STRIPE_SECRET_KEY/STRIPE_WEBHOOK_SECRET/STRIPE_PRICE_*/
+    # STRIPE_SUCCESS_URL/STRIPE_CANCEL_URL -- read directly from the environment (never proxied
+    # through a property with a default), matching every other third-party integration secret in
+    # this file, and not required to start the app on any profile: an organization that never
+    # checks out stays on FREE, and every plan's own limits below are enforced regardless of
+    # whether Stripe is configured at all.
+    #
+    # The numbers below are illustrative product/pricing defaults, not an architectural ceiling --
+    # this whole block exists specifically so they can be tuned centrally, here, without touching
+    # any Java code (see the phase's own explicit "do not hardcode these exact business numbers"
+    # requirement). monthly-input-token-limit/monthly-output-token-limit are a display-only
+    # breakdown (see PlanLimits' Javadoc) -- actual enforcement uses their sum, written into the
+    # existing OrganizationLlmQuota.monthlyTokenLimit column.
+    plans:
+      free:
+        monthly-request-limit: 100
+        monthly-input-token-limit: 50000
+        monthly-output-token-limit: 50000
+        max-agents: 1
+        max-knowledge-bases: 1
+        max-documents: 20
+        max-team-members: 1
+        calendar-enabled: false
+        crm-enabled: false
+        email-enabled: false
+        memory-enabled: false
+        widget-enabled: true
+        whatsapp-enabled: false
+        voice-enabled: false
+        max-voice-minutes-per-month: 0
+      starter:
+        monthly-request-limit: 1000
+        monthly-input-token-limit: 500000
+        monthly-output-token-limit: 500000
+        max-agents: 3
+        max-knowledge-bases: 3
+        max-documents: 100
+        max-team-members: 5
+        calendar-enabled: true
+        crm-enabled: true
+        email-enabled: true
+        memory-enabled: false
+        widget-enabled: true
+        whatsapp-enabled: false
+        voice-enabled: false
+        max-voice-minutes-per-month: 0
+      pro:
+        monthly-request-limit: 5000
+        monthly-input-token-limit: 2500000
+        monthly-output-token-limit: 2500000
+        max-agents: 10
+        max-knowledge-bases: 10
+        max-documents: 500
+        max-team-members: 20
+        calendar-enabled: true
+        crm-enabled: true
+        email-enabled: true
+        memory-enabled: true
+        widget-enabled: true
+        whatsapp-enabled: true
+        voice-enabled: true
+        max-voice-minutes-per-month: 500
+      business:
+        monthly-request-limit: 25000
+        monthly-input-token-limit: 15000000
+        monthly-output-token-limit: 15000000
+        max-agents: 50
+        max-knowledge-bases: 50
+        max-documents: 5000
+        max-team-members: 100
+        calendar-enabled: true
+        crm-enabled: true
+        email-enabled: true
+        memory-enabled: true
+        widget-enabled: true
+        whatsapp-enabled: true
+        voice-enabled: true
+        max-voice-minutes-per-month: -1
+  whatsapp:
+    # WhatsApp Channel Integration (see WhatsAppApiClient/WhatsAppWebhookService). Deliberately
+    # NOT here: META_WHATSAPP_APP_ID/META_WHATSAPP_APP_SECRET/META_WHATSAPP_VERIFY_TOKEN/
+    # APP_WHATSAPP_ENCRYPTION_KEY -- those are read directly from the environment by the
+    # components that use them (never proxied through a property with a default), matching every
+    # other third-party integration secret in this file, and not required to start the app on any
+    # profile: an organization that never connects WhatsApp is entirely unaffected.
+    api-base-url: ${META_WHATSAPP_API_BASE_URL:https://graph.facebook.com/v20.0}
+    connect-timeout-seconds: ${META_WHATSAPP_CONNECT_TIMEOUT_SECONDS:10}
+    read-timeout-seconds: ${META_WHATSAPP_READ_TIMEOUT_SECONDS:15}
+  voice:
+    # Voice Workforce Platform (see TwilioApiClient/VoiceWebhookController/OutboundCallService).
+    # Deliberately NOT here: TWILIO_ACCOUNT_SID/TWILIO_AUTH_TOKEN/TWILIO_PHONE_NUMBER/
+    # TWILIO_WEBHOOK_BASE_URL -- read directly from the environment, never required to start the
+    # app on any profile: an organization that never connects Voice is entirely unaffected.
+    api-base-url: ${TWILIO_API_BASE_URL:https://api.twilio.com}
+    connect-timeout-seconds: ${TWILIO_CONNECT_TIMEOUT_SECONDS:10}
+    read-timeout-seconds: ${TWILIO_READ_TIMEOUT_SECONDS:15}
+    outbound:
+      # Platform-wide outbound-calling safety ceiling -- see the phase's explicit "do not allow
+      # unrestricted outbound calling" requirement. Distinct from PlanLimits.maxVoiceMinutesPerMonth
+      # (a commercial/billing tier limit): these are an abuse/safety backstop that applies
+      # regardless of plan, tunable here without a code change.
+      max-calls-per-organization-per-hour: ${VOICE_OUTBOUND_MAX_CALLS_PER_ORG_PER_HOUR:20}
+      max-calls-per-organization-per-day: ${VOICE_OUTBOUND_MAX_CALLS_PER_ORG_PER_DAY:200}
+      max-concurrent-calls-per-organization: ${VOICE_OUTBOUND_MAX_CONCURRENT_PER_ORG:5}
+      default-quiet-hours-start: ${VOICE_OUTBOUND_QUIET_HOURS_START:20:00}
+      default-quiet-hours-end: ${VOICE_OUTBOUND_QUIET_HOURS_END:09:00}
+      retry-delay-minutes: ${VOICE_OUTBOUND_RETRY_DELAY_MINUTES:60}
+      poll-interval-seconds: ${VOICE_OUTBOUND_POLL_INTERVAL_SECONDS:30}
+    call-summary:
+      # Off by default -- see VoiceCallSummaryService's Javadoc for why: this is a real LLM call,
+      # and turning it on by default would make every existing test that finalizes a VoiceSession
+      # (most of which have no AnthropicLlmProvider bound to a mock server) silently perform a
+      # live/unmocked LLM call. An operator can turn this on once their deployment's LLM usage
+      # guard/quota is configured as desired.
+      enabled: ${VOICE_CALL_SUMMARY_ENABLED:false}
+    realtime:
+      # Real-Time Voice V2 -- off by default (see VoiceWebhookService#realtimeAvailable): even
+      # when true, a call only actually gets the streaming Media Stream experience if Twilio AND
+      # the streaming STT AND streaming TTS providers are all independently configured too --
+      # otherwise it always safely falls back to V1's Gather/Say flow. Local development and every
+      # automated test run with this false (and with no DEEPGRAM_API_KEY/ELEVENLABS_API_KEY set),
+      # so V1 behavior is completely unaffected by this phase.
+      enabled: ${VOICE_REALTIME_ENABLED:false}
+      # Real-Time Voice V3 -- a SECOND, independent switch (see RealtimeVoiceOrchestrator's
+      # Javadoc): audio can stream (the flag above) with reasoning still going through the
+      # non-streaming ChatService/AgentRuntime path, OR both audio AND LLM generation stream when
+      # this is ALSO true. Kept separate from the audio flag on purpose -- staged rollout and an
+      # emergency rollback of just the LLM-streaming behavior without giving up realtime audio
+      # entirely. A per-turn RealtimeAgentTurn fallback (no streaming provider registered for the
+      # agent's configured LLM provider, or its first round fails before anything was produced)
+      # is automatic regardless of this flag -- see RealtimeAgentTurnResult.Kind#FALLBACK_REQUIRED.
+      llm-streaming-enabled: ${VOICE_REALTIME_LLM_STREAMING_ENABLED:false}
+    stt:
+      deepgram-base-url: ${DEEPGRAM_BASE_URL:wss://api.deepgram.com/v1/listen}
+    tts:
+      elevenlabs-base-url: ${ELEVENLABS_BASE_URL:wss://api.elevenlabs.io/v1/text-to-speech}
   rate-limit:
     # Applies only to the four unauthenticated, abuse-prone endpoints (login, register,
     # forgot-password, public chat) -- never to authenticated dashboard APIs. Keyed per client
@@ -136,6 +328,18 @@ app:
     public-chat:
       max-requests: ${RATE_LIMIT_PUBLIC_CHAT_MAX_REQUESTS:30}
       window-seconds: ${RATE_LIMIT_PUBLIC_CHAT_WINDOW_SECONDS:60}
+    whatsapp-webhook:
+      # Keyed per client IP only (Meta's webhook payload isn't parsed at the filter layer, unlike
+      # public-chat/widget-chat which extract an agentId/publicId from the URL path) -- generous
+      # enough that Meta's own legitimate retry/redelivery traffic never trips it, while still
+      # bounding abuse or misdirected traffic against this public endpoint.
+      max-requests: ${RATE_LIMIT_WHATSAPP_WEBHOOK_MAX_REQUESTS:120}
+      window-seconds: ${RATE_LIMIT_WHATSAPP_WEBHOOK_WINDOW_SECONDS:60}
+    voice-webhook:
+      # Same reasoning as whatsapp-webhook above, sized higher: a single live call can generate
+      # many gather/status callbacks in quick succession, all from the same telephony provider IP.
+      max-requests: ${RATE_LIMIT_VOICE_WEBHOOK_MAX_REQUESTS:300}
+      window-seconds: ${RATE_LIMIT_VOICE_WEBHOOK_WINDOW_SECONDS:60}
   knowledge:
     upload:
       # Deliberately modest for this phase's small supported format set (PDF/TXT/Markdown) --

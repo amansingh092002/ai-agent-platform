@@ -63,6 +63,49 @@ public class SecurityConfig {
     private static final String PUBLIC_WIDGET_CHAT_ENDPOINT = "/api/public/widgets/*/chat";
 
     /**
+     * Google redirects the customer's browser here directly after OAuth consent -- no JWT is
+     * available on this request, so it must be public. See {@code
+     * com.aiagent.platform.calendar.GoogleOAuthCallbackController}; authorization/tenant
+     * resolution for this flow comes entirely from server-side {@code OAuthState}, never from
+     * this request itself.
+     */
+    private static final String PUBLIC_GOOGLE_CALENDAR_CALLBACK_ENDPOINT = "/api/public/integrations/google-calendar/callback";
+
+    /**
+     * HubSpot redirects the customer's browser here directly after OAuth consent -- same
+     * reasoning as {@link #PUBLIC_GOOGLE_CALENDAR_CALLBACK_ENDPOINT}. See {@code
+     * com.aiagent.platform.crm.HubSpotOAuthCallbackController}.
+     */
+    private static final String PUBLIC_HUBSPOT_CALLBACK_ENDPOINT = "/api/public/integrations/hubspot/callback";
+
+    /**
+     * Stripe's servers call this directly -- no JWT is available on this request, so it must be
+     * public. Never unverified: {@code StripeWebhookService} rejects any payload whose {@code
+     * Stripe-Signature} header doesn't verify against {@code STRIPE_WEBHOOK_SECRET} before it is
+     * ever parsed for content -- see {@code StripeWebhookController}'s Javadoc.
+     */
+    private static final String PUBLIC_STRIPE_WEBHOOK_ENDPOINT = "/api/public/stripe/webhook";
+
+    /**
+     * Meta's servers call both of these directly -- no JWT is available on either request, so
+     * both must be public. The GET variant is Meta's one-time subscription verification
+     * handshake; the POST variant is every actual inbound event delivery. Neither is unverified:
+     * {@code WhatsAppWebhookService} rejects the GET unless {@code hub.verify_token} matches
+     * {@code META_WHATSAPP_VERIFY_TOKEN}, and rejects the POST unless its {@code
+     * X-Hub-Signature-256} header verifies against {@code META_WHATSAPP_APP_SECRET} -- see {@code
+     * WhatsAppWebhookController}'s Javadoc.
+     */
+    private static final String PUBLIC_WHATSAPP_WEBHOOK_ENDPOINT = "/api/public/whatsapp/webhook";
+
+    /**
+     * Twilio's servers call every one of these directly -- no JWT is available, so all must be
+     * public. Never unverified: {@code VoiceWebhookService} rejects any request whose {@code
+     * X-Twilio-Signature} header doesn't verify against {@code TWILIO_AUTH_TOKEN} before trusting
+     * anything in it -- see {@code VoiceWebhookController}'s Javadoc.
+     */
+    private static final String PUBLIC_VOICE_WEBHOOK_ENDPOINT = "/api/public/voice/*";
+
+    /**
      * Only the health group (which includes the {@code /liveness}/{@code /readiness} probe
      * sub-paths -- see {@code management.endpoint.health.probes.enabled} in application.yaml) is
      * ever reachable without a JWT. Every other actuator endpoint -- even one enabled here in the
@@ -204,6 +247,17 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, PUBLIC_CHAT_ENDPOINT).permitAll()
                         .requestMatchers(HttpMethod.GET, PUBLIC_WIDGET_CONFIG_ENDPOINT).permitAll()
                         .requestMatchers(HttpMethod.POST, PUBLIC_WIDGET_CHAT_ENDPOINT).permitAll()
+                        .requestMatchers(HttpMethod.GET, PUBLIC_GOOGLE_CALENDAR_CALLBACK_ENDPOINT).permitAll()
+                        .requestMatchers(HttpMethod.GET, PUBLIC_HUBSPOT_CALLBACK_ENDPOINT).permitAll()
+                        .requestMatchers(HttpMethod.POST, PUBLIC_STRIPE_WEBHOOK_ENDPOINT).permitAll()
+                        .requestMatchers(HttpMethod.GET, PUBLIC_WHATSAPP_WEBHOOK_ENDPOINT).permitAll()
+                        .requestMatchers(HttpMethod.POST, PUBLIC_WHATSAPP_WEBHOOK_ENDPOINT).permitAll()
+                        .requestMatchers(HttpMethod.POST, PUBLIC_VOICE_WEBHOOK_ENDPOINT).permitAll()
+                        // Real-Time Voice V2's Twilio Media Stream WebSocket handshake is a GET
+                        // (Upgrade) request -- never unverified: TwilioMediaStreamHandshakeInterceptor
+                        // rejects it before the WebSocket handler is ever reached unless it carries a
+                        // valid X-Twilio-Signature (see that class's Javadoc).
+                        .requestMatchers(HttpMethod.GET, PUBLIC_VOICE_WEBHOOK_ENDPOINT).permitAll()
                         .requestMatchers(ACTUATOR_HEALTH_ENDPOINT).permitAll()
                         .anyRequest().authenticated())
                 .exceptionHandling(eh -> eh

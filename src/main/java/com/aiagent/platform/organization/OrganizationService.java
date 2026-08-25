@@ -1,6 +1,7 @@
 package com.aiagent.platform.organization;
 
 import com.aiagent.platform.auth.UserRepository;
+import com.aiagent.platform.billing.PlanLimitService;
 import com.aiagent.platform.organization.dto.AddMemberRequest;
 import com.aiagent.platform.organization.dto.CreateOrganizationRequest;
 import com.aiagent.platform.organization.dto.OrganizationMemberResponse;
@@ -39,18 +40,21 @@ public class OrganizationService {
     private final OrganizationMembershipService organizationMembershipService;
     private final RoleRepository roleRepository;
     private final UserRepository userRepository;
+    private final PlanLimitService planLimitService;
 
     public OrganizationService(
             OrganizationRepository organizationRepository,
             OrganizationMemberRepository organizationMemberRepository,
             OrganizationMembershipService organizationMembershipService,
             RoleRepository roleRepository,
-            UserRepository userRepository) {
+            UserRepository userRepository,
+            PlanLimitService planLimitService) {
         this.organizationRepository = organizationRepository;
         this.organizationMemberRepository = organizationMemberRepository;
         this.organizationMembershipService = organizationMembershipService;
         this.roleRepository = roleRepository;
         this.userRepository = userRepository;
+        this.planLimitService = planLimitService;
     }
 
     @Transactional
@@ -125,6 +129,7 @@ public class OrganizationService {
         OrganizationMember callerMembership = organizationMembershipService.getActiveMembership(organizationId, actingUserId);
         organizationMembershipService.requirePermission(callerMembership, PERMISSION_MEMBER_MANAGE);
         requireActiveOrganization(callerMembership.getOrganization());
+        planLimitService.requireTeamMemberCreationAllowed(organizationId);
 
         // Same escalation this class blocks in updateMemberRole: MEMBER_MANAGE alone (ADMIN
         // included) must not be enough to grant OWNER, whether by promoting an existing member

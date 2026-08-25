@@ -32,6 +32,16 @@ public interface LlmUsageRecordRepository extends JpaRepository<LlmUsageRecord, 
             + "where r.organizationId = :organizationId and r.createdAt >= :since")
     long sumTotalTokensByOrganizationIdSince(@Param("organizationId") UUID organizationId, @Param("since") LocalDateTime since);
 
+    /** Input-token-only breakdown for the billing usage response -- see {@code BillingService#getUsage}; enforcement itself still uses the single combined {@link #sumTotalTokensByOrganizationIdSince} above. */
+    @Query("select coalesce(sum(r.inputTokens), 0) from LlmUsageRecord r "
+            + "where r.organizationId = :organizationId and r.createdAt >= :since")
+    long sumInputTokensByOrganizationIdSince(@Param("organizationId") UUID organizationId, @Param("since") LocalDateTime since);
+
+    /** Output-token-only breakdown for the billing usage response -- see {@code BillingService#getUsage}. */
+    @Query("select coalesce(sum(r.outputTokens), 0) from LlmUsageRecord r "
+            + "where r.organizationId = :organizationId and r.createdAt >= :since")
+    long sumOutputTokensByOrganizationIdSince(@Param("organizationId") UUID organizationId, @Param("since") LocalDateTime since);
+
     /** Cumulative token usage for one agent (all time) -- used by the agent-stats dashboard endpoint. */
     @Query("select coalesce(sum(r.totalTokens), 0) from LlmUsageRecord r where r.agentId = :agentId")
     long sumTotalTokensByAgentId(@Param("agentId") UUID agentId);

@@ -17,9 +17,15 @@ export interface ChatMessageResponse {
   createdAt: string
 }
 
+/** {@code state} tells us which of the three shapes this actually is -- {@code message} is only ever set for COMPLETED (see ChatResponse's own Javadoc on the backend). The widget never receives the tool name/arguments for APPROVAL_REQUIRED/FAILED, only {@code safeMessage}. */
+export type ChatState = 'COMPLETED' | 'APPROVAL_REQUIRED' | 'FAILED'
+
 export interface ChatResponse {
   conversationId: string
-  message: ChatMessageResponse
+  state: ChatState
+  message: ChatMessageResponse | null
+  approvalId: string | null
+  safeMessage: string | null
 }
 
 /** Mirrors com.aiagent.platform.common.web.ApiError -- every error response this widget can receive. */

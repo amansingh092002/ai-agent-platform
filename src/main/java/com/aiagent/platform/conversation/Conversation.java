@@ -52,6 +52,16 @@ public class Conversation extends BaseAuditableEntity {
     @Column(name = "status", nullable = false, length = 30)
     private ConversationStatus status;
 
+    /**
+     * Defaults to {@link ConversationChannel#WEB} both here and at the DB level (see the V22
+     * migration) so every existing call site that never set this explicitly (e.g. {@code
+     * ChatService#createConversation}) keeps producing WEB conversations unchanged.
+     */
+    @NotNull
+    @Enumerated(EnumType.STRING)
+    @Column(name = "channel", nullable = false, length = 30)
+    private ConversationChannel channel = ConversationChannel.WEB;
+
     public UUID getId() {
         return id;
     }
@@ -86,5 +96,13 @@ public class Conversation extends BaseAuditableEntity {
 
     public void setStatus(ConversationStatus status) {
         this.status = status;
+    }
+
+    public ConversationChannel getChannel() {
+        return channel;
+    }
+
+    public void setChannel(ConversationChannel channel) {
+        this.channel = channel;
     }
 }

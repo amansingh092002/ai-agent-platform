@@ -1,5 +1,6 @@
 package com.aiagent.platform.knowledge;
 
+import com.aiagent.platform.billing.PlanLimitService;
 import com.aiagent.platform.knowledge.dto.CreateKnowledgeBaseRequest;
 import com.aiagent.platform.knowledge.dto.KnowledgeBaseResponse;
 import com.aiagent.platform.knowledge.dto.UpdateKnowledgeBaseRequest;
@@ -28,16 +29,19 @@ public class KnowledgeBaseService {
     private final KnowledgeBaseRepository knowledgeBaseRepository;
     private final KnowledgeDocumentRepository knowledgeDocumentRepository;
     private final DocumentStorage documentStorage;
+    private final PlanLimitService planLimitService;
 
     public KnowledgeBaseService(
             OrganizationMembershipService organizationMembershipService,
             KnowledgeBaseRepository knowledgeBaseRepository,
             KnowledgeDocumentRepository knowledgeDocumentRepository,
-            DocumentStorage documentStorage) {
+            DocumentStorage documentStorage,
+            PlanLimitService planLimitService) {
         this.organizationMembershipService = organizationMembershipService;
         this.knowledgeBaseRepository = knowledgeBaseRepository;
         this.knowledgeDocumentRepository = knowledgeDocumentRepository;
         this.documentStorage = documentStorage;
+        this.planLimitService = planLimitService;
     }
 
     @Transactional
@@ -45,6 +49,7 @@ public class KnowledgeBaseService {
         OrganizationMember membership = organizationMembershipService.getActiveMembership(organizationId, userId);
         organizationMembershipService.requirePermission(membership, PERMISSION_KNOWLEDGE_MANAGE);
         organizationMembershipService.requireActiveOrganization(membership.getOrganization());
+        planLimitService.requireKnowledgeBaseCreationAllowed(organizationId);
 
         KnowledgeBase knowledgeBase = new KnowledgeBase();
         knowledgeBase.setOrganizationId(organizationId);

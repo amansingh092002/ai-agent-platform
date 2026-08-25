@@ -13,4 +13,7 @@ public interface KnowledgeBaseRepository extends JpaRepository<KnowledgeBase, UU
     List<KnowledgeBase> findByOrganizationId(UUID organizationId);
 
     boolean existsByIdAndOrganizationId(UUID id, UUID organizationId);
+
+    /** Used by {@code PlanLimitService#requireKnowledgeBaseCreationAllowed}. */
+    long countByOrganizationId(UUID organizationId);
 }

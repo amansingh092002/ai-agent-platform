@@ -46,4 +46,9 @@ public class ToolRegistry {
     public List<ToolDefinition> list() {
         return toolsByName.values().stream().map(Tool::definition).toList();
     }
+
+    /** Every registered {@link Tool} bean itself (not just its {@link ToolDefinition}) -- used where metadata (category/risk/configuration schema) is needed, e.g. {@code AgentToolService}'s available-tools catalog. */
+    public List<Tool> listAll() {
+        return List.copyOf(toolsByName.values());
+    }
 }

@@ -65,8 +65,9 @@ export function AgentKnowledgeBasesTab({ organizationId, agentId }: { organizati
   return (
     <Card title="Knowledge Bases" actions={<Button isLoading={isSaving} onClick={handleSave}>Save selection</Button>}>
       <p className={styles.hint}>
-        When this agent answers a chat message, it will search the selected knowledge bases for relevant content and
-        use it to ground its response.
+        When this agent answers a chat message, it will automatically search the selected knowledge bases for
+        relevant content and use it to ground its response. Attaching at least one knowledge base also lets the
+        agent explicitly search it again mid-conversation when it decides that would help answer a question.
       </p>
 
       {saveError && <p className={styles.error}>{saveError}</p>}

@@ -4,6 +4,7 @@ import com.aiagent.platform.agent.dto.AgentResponse;
 import com.aiagent.platform.agent.dto.CreateAgentRequest;
 import com.aiagent.platform.agent.dto.UpdateAgentRequest;
 import com.aiagent.platform.agent.dto.UpdateAgentStatusRequest;
+import com.aiagent.platform.billing.PlanLimitService;
 import com.aiagent.platform.organization.OrganizationMember;
 import com.aiagent.platform.organization.OrganizationMembershipService;
 import java.util.List;
@@ -17,6 +18,11 @@ import org.springframework.transaction.annotation.Transactional;
  * operations only), then resolve the agent scoped to that organization. All authorization
  * decisions are delegated to {@link OrganizationMembershipService} -- the existing RBAC
  * permission model -- never a second authorization mechanism.
+ *
+ * <p>{@link #createAgent} additionally checks {@link PlanLimitService#requireAgentCreationAllowed}
+ * AFTER authorization passes -- plan limitation is a separate concern from RBAC, never a
+ * substitute for it: a user with {@code AGENT_MANAGE} may still be refused by the organization's
+ * current plan (see that class's Javadoc).
  */
 @Service
 public class AgentService {
@@ -25,10 +31,15 @@ public class AgentService {
 
     private final AgentRepository agentRepository;
     private final OrganizationMembershipService organizationMembershipService;
+    private final PlanLimitService planLimitService;
 
-    public AgentService(AgentRepository agentRepository, OrganizationMembershipService organizationMembershipService) {
+    public AgentService(
+            AgentRepository agentRepository,
+            OrganizationMembershipService organizationMembershipService,
+            PlanLimitService planLimitService) {
         this.agentRepository = agentRepository;
         this.organizationMembershipService = organizationMembershipService;
+        this.planLimitService = planLimitService;
     }
 
     @Transactional
@@ -36,6 +47,7 @@ public class AgentService {
         OrganizationMember membership = organizationMembershipService.getActiveMembership(organizationId, userId);
         organizationMembershipService.requirePermission(membership, PERMISSION_AGENT_MANAGE);
         organizationMembershipService.requireActiveOrganization(membership.getOrganization());
+        planLimitService.requireAgentCreationAllowed(organizationId);
 
         Agent agent = new Agent();
         agent.setOrganizationId(organizationId);
