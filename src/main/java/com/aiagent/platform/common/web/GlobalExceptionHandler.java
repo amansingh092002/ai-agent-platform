@@ -30,6 +30,8 @@ import com.aiagent.platform.trace.TraceReplayNotAvailableException;
 import com.aiagent.platform.agent.AgentNotActiveException;
 import com.aiagent.platform.agent.AgentNotFoundException;
 import com.aiagent.platform.agent.template.AgentTemplateNotFoundException;
+import com.aiagent.platform.appointment.AppointmentNotFoundException;
+import com.aiagent.platform.lead.LeadNotFoundException;
 import com.aiagent.platform.auth.AuthenticatedUser;
 import com.aiagent.platform.auth.DuplicateEmailException;
 import com.aiagent.platform.auth.DuplicateUsernameException;
@@ -63,6 +65,12 @@ import com.aiagent.platform.voice.VoiceConnectionNotFoundException;
 import com.aiagent.platform.voice.VoiceIntegrationException;
 import com.aiagent.platform.voice.VoiceNotConfiguredException;
 import com.aiagent.platform.voice.VoiceSessionNotFoundException;
+import com.aiagent.platform.instagram.InstagramConnectionNotFoundException;
+import com.aiagent.platform.instagram.InstagramEncryptionNotConfiguredException;
+import com.aiagent.platform.instagram.InstagramIntegrationException;
+import com.aiagent.platform.instagram.InstagramNotConfiguredException;
+import com.aiagent.platform.instagram.InvalidInstagramAgentAssignmentException;
+import com.aiagent.platform.instagram.InvalidInstagramWebhookSignatureException;
 import com.aiagent.platform.whatsapp.InvalidWhatsAppAgentAssignmentException;
 import com.aiagent.platform.whatsapp.InvalidWhatsAppWebhookSignatureException;
 import com.aiagent.platform.whatsapp.WhatsAppConnectionNotFoundException;
@@ -71,6 +79,12 @@ import com.aiagent.platform.whatsapp.WhatsAppIntegrationException;
 import com.aiagent.platform.whatsapp.WhatsAppNotConfiguredException;
 import com.aiagent.platform.widget.WidgetNotFoundException;
 import com.aiagent.platform.widget.WidgetOriginNotAllowedException;
+import com.aiagent.platform.customer360.CustomerNotFoundException;
+import com.aiagent.platform.journey.InvalidJourneyDefinitionException;
+import com.aiagent.platform.journey.InvalidLeadIntakeAgentAssignmentException;
+import com.aiagent.platform.journey.InvalidLeadIntakeCredentialException;
+import com.aiagent.platform.journey.JourneyExecutionNotFoundException;
+import com.aiagent.platform.journey.JourneyNotFoundException;
 import jakarta.persistence.EntityNotFoundException;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Instant;
@@ -152,6 +166,16 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(AgentNotFoundException.class)
     public ResponseEntity<ApiError> handleAgentNotFound(AgentNotFoundException ex) {
+        return build(HttpStatus.NOT_FOUND, ex.getMessage());
+    }
+
+    @ExceptionHandler(LeadNotFoundException.class)
+    public ResponseEntity<ApiError> handleLeadNotFound(LeadNotFoundException ex) {
+        return build(HttpStatus.NOT_FOUND, ex.getMessage());
+    }
+
+    @ExceptionHandler(AppointmentNotFoundException.class)
+    public ResponseEntity<ApiError> handleAppointmentNotFound(AppointmentNotFoundException ex) {
         return build(HttpStatus.NOT_FOUND, ex.getMessage());
     }
 
@@ -359,6 +383,42 @@ public class GlobalExceptionHandler {
         return build(HttpStatus.BAD_REQUEST, ex.getMessage());
     }
 
+    @ExceptionHandler(InstagramConnectionNotFoundException.class)
+    public ResponseEntity<ApiError> handleInstagramConnectionNotFound(InstagramConnectionNotFoundException ex) {
+        return build(HttpStatus.NOT_FOUND, ex.getMessage());
+    }
+
+    @ExceptionHandler(InvalidInstagramAgentAssignmentException.class)
+    public ResponseEntity<ApiError> handleInvalidInstagramAgentAssignment(InvalidInstagramAgentAssignmentException ex) {
+        return build(HttpStatus.BAD_REQUEST, ex.getMessage());
+    }
+
+    /** Never at application startup -- see each exception's own Javadoc -- mapped as a server-side configuration problem, not caller error. Mirrors {@code handleWhatsAppNotConfigured} exactly. */
+    @ExceptionHandler({InstagramNotConfiguredException.class, InstagramEncryptionNotConfiguredException.class})
+    public ResponseEntity<ApiError> handleInstagramNotConfigured(RuntimeException ex) {
+        return build(HttpStatus.SERVICE_UNAVAILABLE, "Instagram integration is not available right now");
+    }
+
+    /** {@link InstagramIntegrationException#getMessage()} is already a safe, normalized message -- never Meta's raw response -- see the exception's own Javadoc. Mirrors {@code handleWhatsAppIntegrationFailure} exactly. */
+    @ExceptionHandler(InstagramIntegrationException.class)
+    public ResponseEntity<ApiError> handleInstagramIntegrationFailure(InstagramIntegrationException ex) {
+        HttpStatus status = switch (ex.getCategory()) {
+            case AUTHORIZATION_FAILED -> HttpStatus.CONFLICT;
+            case NOT_FOUND -> HttpStatus.NOT_FOUND;
+            case PERMISSION_DENIED -> HttpStatus.FORBIDDEN;
+            case RATE_LIMITED -> HttpStatus.TOO_MANY_REQUESTS;
+            case PROVIDER_UNAVAILABLE, TIMEOUT -> HttpStatus.BAD_GATEWAY;
+            case MALFORMED_RESPONSE, UNKNOWN -> HttpStatus.BAD_GATEWAY;
+        };
+        return build(status, ex.getMessage());
+    }
+
+    /** Mirrors {@code handleInvalidWhatsAppWebhookSignature} exactly -- an unverifiable/invalid signature is safely rejected with 400, never silently accepted. */
+    @ExceptionHandler(InvalidInstagramWebhookSignatureException.class)
+    public ResponseEntity<ApiError> handleInvalidInstagramWebhookSignature(InvalidInstagramWebhookSignatureException ex) {
+        return build(HttpStatus.BAD_REQUEST, ex.getMessage());
+    }
+
     @ExceptionHandler(VoiceConnectionNotFoundException.class)
     public ResponseEntity<ApiError> handleVoiceConnectionNotFound(VoiceConnectionNotFoundException ex) {
         return build(HttpStatus.NOT_FOUND, ex.getMessage());
@@ -434,6 +494,37 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(WidgetOriginNotAllowedException.class)
     public ResponseEntity<ApiError> handleWidgetOriginNotAllowed(WidgetOriginNotAllowedException ex) {
         return build(HttpStatus.FORBIDDEN, ex.getMessage());
+    }
+
+    @ExceptionHandler(CustomerNotFoundException.class)
+    public ResponseEntity<ApiError> handleCustomerNotFound(CustomerNotFoundException ex) {
+        return build(HttpStatus.NOT_FOUND, ex.getMessage());
+    }
+
+    @ExceptionHandler(JourneyNotFoundException.class)
+    public ResponseEntity<ApiError> handleJourneyNotFound(JourneyNotFoundException ex) {
+        return build(HttpStatus.NOT_FOUND, ex.getMessage());
+    }
+
+    @ExceptionHandler(JourneyExecutionNotFoundException.class)
+    public ResponseEntity<ApiError> handleJourneyExecutionNotFound(JourneyExecutionNotFoundException ex) {
+        return build(HttpStatus.NOT_FOUND, ex.getMessage());
+    }
+
+    @ExceptionHandler(InvalidJourneyDefinitionException.class)
+    public ResponseEntity<ApiError> handleInvalidJourneyDefinition(InvalidJourneyDefinitionException ex) {
+        return build(HttpStatus.BAD_REQUEST, ex.getMessage());
+    }
+
+    @ExceptionHandler(InvalidLeadIntakeAgentAssignmentException.class)
+    public ResponseEntity<ApiError> handleInvalidLeadIntakeAgentAssignment(InvalidLeadIntakeAgentAssignmentException ex) {
+        return build(HttpStatus.BAD_REQUEST, ex.getMessage());
+    }
+
+    /** 401, not 404/403 -- deliberately reveals nothing about whether the credential exists, belongs to a disabled organization, or was simply never issued (see {@code InvalidLeadIntakeCredentialException}'s Javadoc). */
+    @ExceptionHandler(InvalidLeadIntakeCredentialException.class)
+    public ResponseEntity<ApiError> handleInvalidLeadIntakeCredential(InvalidLeadIntakeCredentialException ex) {
+        return build(HttpStatus.UNAUTHORIZED, ex.getMessage());
     }
 
     @ExceptionHandler(KnowledgeBaseNotFoundException.class)

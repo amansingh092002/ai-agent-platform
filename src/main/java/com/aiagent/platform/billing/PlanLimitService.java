@@ -129,6 +129,29 @@ public class PlanLimitService {
         });
     }
 
+    /**
+     * The non-throwing twin of {@link #requireCapability} -- for callers that need to make a
+     * silent branching decision rather than reject a request, e.g. {@code
+     * ChannelEntitlementResolver} deciding whether a channel is even worth considering for a
+     * journey step (see the phase's own explicit "queued future action must be revalidated at
+     * execution time, never trusted from creation time" requirement, which is exactly why that
+     * resolver calls this fresh on every attempt rather than caching the answer). Same "not yet
+     * onboarded to billing = not enforced" convention as every other method here: returns {@code
+     * true} for an organization with no {@link OrganizationBilling} row yet.
+     */
+    @Transactional(readOnly = true)
+    public boolean isCapabilityEnabled(UUID organizationId, BillingCapability capability) {
+        return resolveLimits(organizationId).map(limits -> limits.isCapabilityEnabled(capability)).orElse(true);
+    }
+
+    /** Phase N: which {@link com.aiagent.platform.router.ModelTier}s an AUTO-mode agent's owning organization may route to. An organization not yet onboarded to billing is unrestricted (every tier) -- matching this class's own established "not billed yet = not enforced" convention (see the class Javadoc) -- never a FREE-plan-equivalent default. */
+    @Transactional(readOnly = true)
+    public java.util.Set<com.aiagent.platform.router.ModelTier> allowedModelTiers(UUID organizationId) {
+        return resolveLimits(organizationId)
+                .map(PlanLimits::allowedModelTiers)
+                .orElse(java.util.EnumSet.allOf(com.aiagent.platform.router.ModelTier.class));
+    }
+
     private String capabilityLabel(BillingCapability capability) {
         return switch (capability) {
             case CALENDAR -> "Google Calendar integration";
@@ -138,6 +161,8 @@ public class PlanLimitService {
             case WIDGET -> "the embeddable widget";
             case WHATSAPP -> "the WhatsApp channel";
             case VOICE -> "the Voice channel";
+            case INSTAGRAM -> "the Instagram channel";
+            case JOURNEY_AUTOMATION -> "customer journey automation";
         };
     }
 

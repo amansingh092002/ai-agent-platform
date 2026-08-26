@@ -76,6 +76,14 @@ public class AgentTraceStep {
     @Column(name = "provider", length = 30)
     private String provider;
 
+    /** Phase N: the {@code ModelTier} {@code ModelRouter}/{@code StreamingModelRouter} selected for this LLM_CALL step -- {@code null} for every other step type and for every trace recorded before this phase. */
+    @Column(name = "model_tier", length = 20)
+    private String modelTier;
+
+    /** Phase N: the router's reason code for this LLM_CALL step (e.g. {@code "LOW_COMPLEXITY"}, {@code "FIXED_MODE"}) -- never internal policy configuration or secret content. */
+    @Column(name = "route_reason", length = 100)
+    private String routeReason;
+
     @Column(name = "error_message", length = 500)
     private String errorMessage;
 
@@ -185,6 +193,22 @@ public class AgentTraceStep {
 
     public void setProvider(String provider) {
         this.provider = provider;
+    }
+
+    public String getModelTier() {
+        return modelTier;
+    }
+
+    public void setModelTier(String modelTier) {
+        this.modelTier = modelTier;
+    }
+
+    public String getRouteReason() {
+        return routeReason;
+    }
+
+    public void setRouteReason(String routeReason) {
+        this.routeReason = routeReason;
     }
 
     public String getErrorMessage() {

@@ -67,6 +67,21 @@ public class EvaluationScorer {
             failures.add("Estimated cost $" + trace.getEstimatedCostUsd() + " exceeded the maximum of $" + evalCase.getMaxEstimatedCostUsd() + ".");
         }
 
+        // Phase N: checks the router's ACTUAL decision, recorded on the LLM_CALL step(s) this
+        // case's turn produced -- never a second, separate routing computation. A case with no
+        // LLM_CALL step to check (e.g. blocked entirely by a guardrail before the LLM ran) simply
+        // cannot satisfy this assertion and fails -- there is nothing to have matched.
+        if (evalCase.getExpectedModelTier() != null) {
+            Set<String> observedTiers = steps.stream()
+                    .filter(step -> step.getStepType() == TraceStepType.LLM_CALL)
+                    .map(AgentTraceStep::getModelTier)
+                    .filter(java.util.Objects::nonNull)
+                    .collect(Collectors.toSet());
+            if (!observedTiers.contains(evalCase.getExpectedModelTier().name())) {
+                failures.add("Expected model tier " + evalCase.getExpectedModelTier() + ", but observed " + observedTiers + ".");
+            }
+        }
+
         EvaluationResultStatus status = failures.isEmpty() ? EvaluationResultStatus.PASS : EvaluationResultStatus.FAIL;
         BigDecimal score = failures.isEmpty() ? BigDecimal.valueOf(100) : BigDecimal.valueOf(Math.max(0, 100 - failures.size() * 25));
         return new ScoreOutcome(status, score, failures);

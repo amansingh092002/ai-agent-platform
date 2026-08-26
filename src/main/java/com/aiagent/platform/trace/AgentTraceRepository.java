@@ -24,4 +24,18 @@ public interface AgentTraceRepository extends JpaRepository<AgentTrace, UUID> {
     @Modifying
     @Query("delete from AgentTrace t where t.createdAt < :cutoff")
     int deleteByCreatedAtBefore(@Param("cutoff") LocalDateTime cutoff);
+
+    /** Phase O's "average response latency" core metric -- reuses the EXISTING {@code durationMs} every trace already records, never a second timing system. {@code null} (not zero) when no completed trace exists in range -- see {@code OutcomeAnalyticsService}'s "never divide by zero / never fabricate" rule. */
+    @Query("select avg(t.durationMs) from AgentTrace t where t.organizationId = :organizationId "
+            + "and (:agentId is null or t.agentId = :agentId) "
+            + "and (:channel is null or t.channel = :channel) "
+            + "and t.durationMs is not null "
+            + "and (cast(:from as timestamp) is null or t.startedAt >= :from) "
+            + "and (cast(:to as timestamp) is null or t.startedAt <= :to)")
+    Double averageDurationMs(
+            @Param("organizationId") UUID organizationId,
+            @Param("agentId") UUID agentId,
+            @Param("channel") com.aiagent.platform.conversation.ConversationChannel channel,
+            @Param("from") LocalDateTime from,
+            @Param("to") LocalDateTime to);
 }

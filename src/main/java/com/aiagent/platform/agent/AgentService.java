@@ -149,6 +149,9 @@ public class AgentService {
                 agent.getMaxTokens(),
                 agent.getStatus().name(),
                 agent.getCreatedAt(),
-                agent.getUpdatedAt());
+                agent.getUpdatedAt(),
+                agent.getModelRoutingMode().name(),
+                agent.getPreferredModelTier() == null ? null : agent.getPreferredModelTier().name(),
+                agent.getMaxModelTier() == null ? null : agent.getMaxModelTier().name());
     }
 }

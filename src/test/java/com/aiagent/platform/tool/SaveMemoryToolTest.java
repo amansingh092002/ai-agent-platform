@@ -48,7 +48,7 @@ class SaveMemoryToolTest {
         AgentMemory saved = fakeMemory(MemoryType.PREFERENCE, "budget", "80 lakh");
         when(memoryService.saveMemory(any(), any(), any(), any(), any(), any()))
                 .thenReturn(new MemoryUpsertResult(saved, true, null));
-        SaveMemoryTool tool = new SaveMemoryTool(memoryService, objectMapper);
+        SaveMemoryTool tool = new SaveMemoryTool(memoryService, com.aiagent.platform.guardrail.GuardrailTestSupport.noopEngine(), objectMapper);
         var arguments = objectMapper.readTree(
                 "{\"memoryType\":\"PREFERENCE\",\"key\":\"budget\",\"value\":\"80 lakh\",\"visitorId\":\"forged-visitor\"}");
 
@@ -64,7 +64,7 @@ class SaveMemoryToolTest {
     @Test
     void anInvalidMemoryTypeFailsSafelyWithoutCallingTheService() {
         MemoryService memoryService = mock(MemoryService.class);
-        SaveMemoryTool tool = new SaveMemoryTool(memoryService, objectMapper);
+        SaveMemoryTool tool = new SaveMemoryTool(memoryService, com.aiagent.platform.guardrail.GuardrailTestSupport.noopEngine(), objectMapper);
         var arguments = objectMapper.readTree("{\"memoryType\":\"NOT_A_TYPE\",\"key\":\"budget\",\"value\":\"80 lakh\"}");
 
         ToolExecutionOutcome outcome = tool.execute(arguments, context());
@@ -79,7 +79,7 @@ class SaveMemoryToolTest {
         MemoryService memoryService = mock(MemoryService.class);
         when(memoryService.saveMemory(any(), any(), any(), any(), any(), any()))
                 .thenThrow(new MemoryValidationException("Memory value must be at most 1000 characters"));
-        SaveMemoryTool tool = new SaveMemoryTool(memoryService, objectMapper);
+        SaveMemoryTool tool = new SaveMemoryTool(memoryService, com.aiagent.platform.guardrail.GuardrailTestSupport.noopEngine(), objectMapper);
         var arguments = objectMapper.readTree("{\"memoryType\":\"PREFERENCE\",\"key\":\"notes\",\"value\":\"x\"}");
 
         ToolExecutionOutcome outcome = tool.execute(arguments, context());
@@ -93,7 +93,7 @@ class SaveMemoryToolTest {
         MemoryService memoryService = mock(MemoryService.class);
         when(memoryService.saveMemory(any(), any(), any(), any(), any(), any()))
                 .thenThrow(new RuntimeException("connection reset -- internal detail"));
-        SaveMemoryTool tool = new SaveMemoryTool(memoryService, objectMapper);
+        SaveMemoryTool tool = new SaveMemoryTool(memoryService, com.aiagent.platform.guardrail.GuardrailTestSupport.noopEngine(), objectMapper);
         var arguments = objectMapper.readTree("{\"memoryType\":\"PREFERENCE\",\"key\":\"budget\",\"value\":\"80 lakh\"}");
 
         ToolExecutionOutcome outcome = tool.execute(arguments, context());
@@ -108,7 +108,7 @@ class SaveMemoryToolTest {
         AgentMemory saved = fakeMemory(MemoryType.PREFERENCE, "budget", "1 Cr");
         when(memoryService.saveMemory(any(), any(), any(), any(), any(), any()))
                 .thenReturn(new MemoryUpsertResult(saved, false, "80 lakh"));
-        SaveMemoryTool tool = new SaveMemoryTool(memoryService, objectMapper);
+        SaveMemoryTool tool = new SaveMemoryTool(memoryService, com.aiagent.platform.guardrail.GuardrailTestSupport.noopEngine(), objectMapper);
         var arguments = objectMapper.readTree("{\"memoryType\":\"PREFERENCE\",\"key\":\"budget\",\"value\":\"1 Cr\"}");
 
         ToolExecutionOutcome outcome = tool.execute(arguments, context());
@@ -119,7 +119,7 @@ class SaveMemoryToolTest {
 
     @Test
     void definitionAdvertisesEveryControlledMemoryTypeAndRequiresTheCoreFields() {
-        SaveMemoryTool tool = new SaveMemoryTool(mock(MemoryService.class), objectMapper);
+        SaveMemoryTool tool = new SaveMemoryTool(mock(MemoryService.class), com.aiagent.platform.guardrail.GuardrailTestSupport.noopEngine(), objectMapper);
 
         var definition = tool.definition();
 

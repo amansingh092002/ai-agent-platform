@@ -17,6 +17,8 @@ public enum MemorySubjectType {
     WHATSAPP_PHONE,
     /** A voice-call caller id, derived from the telephony provider's own verified caller number -- see {@code VoiceChatService}. */
     VOICE_CALLER,
+    /** An Instagram-scoped user id (the sender's IGSID from Meta's webhook payload) -- see {@code InstagramChatService}. Never linked to a WhatsApp/web/voice identity automatically, even if a later message reveals a matching phone/name (see {@code MemorySubjectRef}'s "do not falsely merge" rule). */
+    INSTAGRAM_USER,
     /** A machine/API client identity (e.g. an API key's owning integration). Not implemented in this phase. */
     API_CLIENT
 }

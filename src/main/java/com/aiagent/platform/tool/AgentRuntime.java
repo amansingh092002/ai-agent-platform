@@ -2,12 +2,16 @@ package com.aiagent.platform.tool;
 
 import com.aiagent.platform.agent.Agent;
 import com.aiagent.platform.conversation.Conversation;
+import com.aiagent.platform.conversation.ConversationChannel;
 import com.aiagent.platform.llm.LlmCompletionResponse;
 import com.aiagent.platform.llm.LlmMessage;
 import com.aiagent.platform.llm.LlmUsageGuard;
 import com.aiagent.platform.llm.ToolCall;
 import com.aiagent.platform.llm.ToolDefinition;
 import com.aiagent.platform.llm.ToolResult;
+import com.aiagent.platform.router.ModelRouteDecision;
+import com.aiagent.platform.router.ModelRouteOverride;
+import com.aiagent.platform.router.ModelRouter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -61,10 +65,12 @@ public class AgentRuntime {
 
     private final LlmUsageGuard llmUsageGuard;
     private final ToolCallResolver toolCallResolver;
+    private final ModelRouter modelRouter;
 
-    public AgentRuntime(LlmUsageGuard llmUsageGuard, ToolCallResolver toolCallResolver) {
+    public AgentRuntime(LlmUsageGuard llmUsageGuard, ToolCallResolver toolCallResolver, ModelRouter modelRouter) {
         this.llmUsageGuard = llmUsageGuard;
         this.toolCallResolver = toolCallResolver;
+        this.modelRouter = modelRouter;
     }
 
     public AgentRuntimeResult execute(
@@ -78,7 +84,8 @@ public class AgentRuntime {
         List<ToolDefinition> availableTools = toolCallResolver.resolveAvailableTools(agent);
         Set<String> enabledToolNames = toolCallResolver.toNameSet(availableTools);
         ToolExecutionContext context = toolCallResolver.buildContext(agent, conversation, dryRun);
-        return loop(context, new ArrayList<>(messages), memoryContext, knowledgeContext, availableTools, enabledToolNames, List.of(), 0, 0, new ArrayList<>());
+        return loop(agent, conversation.getChannel(), context, new ArrayList<>(messages), memoryContext, knowledgeContext, availableTools,
+                enabledToolNames, List.of(), 0, 0, new ArrayList<>());
     }
 
     /**
@@ -108,7 +115,8 @@ public class AgentRuntime {
         ToolExecutionContext context = toolCallResolver.buildContext(agent, conversation);
 
         workingMessages.add(LlmMessage.toolResult(resolvedResult));
-        return loop(context, workingMessages, memoryContext, knowledgeContext, availableTools, enabledToolNames, remainingCalls, toolCallsExecutedSoFar, loopIterationSoFar, new ArrayList<>());
+        return loop(agent, conversation.getChannel(), context, workingMessages, memoryContext, knowledgeContext, availableTools, enabledToolNames,
+                remainingCalls, toolCallsExecutedSoFar, loopIterationSoFar, new ArrayList<>());
     }
 
     /**
@@ -118,6 +126,8 @@ public class AgentRuntime {
      * {@code startIteration}.
      */
     private AgentRuntimeResult loop(
+            Agent agent,
+            ConversationChannel channel,
             ToolExecutionContext context,
             List<LlmMessage> workingMessages,
             String memoryContext,
@@ -141,17 +151,14 @@ public class AgentRuntime {
 
         for (int iteration = startIteration; iteration < toolCallResolver.maxLoopIterations(); iteration++) {
             List<ToolDefinition> toolsForThisCall = toolCallsExecuted < toolCallResolver.maxToolCallsPerRequest() ? availableTools : List.of();
-            long startNanos = System.nanoTime();
-            LlmCompletionResponse response;
-            try {
-                response = llmUsageGuard.executeCompletion(
-                        context.organizationId(), context.agentId(), workingMessages, memoryContext, knowledgeContext, toolsForThisCall);
-            } catch (RuntimeException ex) {
-                steps.add(TraceStepRecord.llmCall(false, elapsedMillis(startNanos), null, null, 0, 0, safeErrorMessage(ex)));
-                throw ex;
-            }
-            steps.add(TraceStepRecord.llmCall(
-                    true, elapsedMillis(startNanos), response.provider(), response.model(), response.inputTokens(), response.outputTokens(), null));
+            boolean hasRagContext = knowledgeContext != null && !knowledgeContext.isBlank();
+            boolean hasMemoryContext = memoryContext != null && !memoryContext.isBlank();
+            int approxPromptTokens = estimatePromptTokens(workingMessages, memoryContext, knowledgeContext);
+            ModelRouteDecision decision = modelRouter.route(
+                    agent, channel, !toolsForThisCall.isEmpty(), hasRagContext, hasMemoryContext, approxPromptTokens, iteration, toolCallsExecuted, false);
+
+            LlmCompletionResponse response = executeLlmRoundWithFallback(
+                    context, workingMessages, memoryContext, knowledgeContext, toolsForThisCall, decision, steps);
 
             if (!response.hasToolCalls()) {
                 return AgentRuntimeResult.completed(response, steps);
@@ -167,6 +174,72 @@ public class AgentRuntime {
         }
 
         throw new AgentToolLoopLimitExceededException();
+    }
+
+    /**
+     * Calls {@code LlmUsageGuard} through {@code ModelRouter}'s chosen candidate; on a genuine
+     * provider failure (never a normal "no answer"), retries ONCE with {@code decision}'s first
+     * {@link ModelRouteDecision#fallbackCandidates()} entry, if any -- see the class Javadoc's
+     * hard safety boundary and the phase's own "for a failed LLM round before tool execution, safe
+     * fallback may be allowed" rule. This is always safe regardless of how many tool calls already
+     * executed in EARLIER rounds of this same turn: retrying the LLM call itself never repeats a
+     * tool's side effect, since a round's own tool calls only ever execute AFTER that round's LLM
+     * response already succeeded -- a failed round, by definition, has none to repeat. If the
+     * fallback ALSO fails, the ORIGINAL exception is rethrown (never the fallback's), preserving
+     * the exact exception type every existing caller already handles.
+     */
+    private LlmCompletionResponse executeLlmRoundWithFallback(
+            ToolExecutionContext context,
+            List<LlmMessage> workingMessages,
+            String memoryContext,
+            String knowledgeContext,
+            List<ToolDefinition> toolsForThisCall,
+            ModelRouteDecision decision,
+            List<TraceStepRecord> steps) {
+        long startNanos = System.nanoTime();
+        try {
+            LlmCompletionResponse response = llmUsageGuard.executeCompletion(
+                    context.organizationId(), context.agentId(), workingMessages, memoryContext, knowledgeContext, toolsForThisCall,
+                    ModelRouteOverride.from(decision));
+            steps.add(TraceStepRecord.llmCall(
+                    true, elapsedMillis(startNanos), response.provider(), response.model(), response.inputTokens(), response.outputTokens(), null,
+                    decision.tier().name(), decision.reasonCode()));
+            return response;
+        } catch (RuntimeException ex) {
+            steps.add(TraceStepRecord.llmCall(
+                    false, elapsedMillis(startNanos), decision.provider(), decision.model(), 0, 0, safeErrorMessage(ex), decision.tier().name(),
+                    decision.reasonCode()));
+            if (decision.fallbackCandidates().isEmpty()) {
+                throw ex;
+            }
+            ModelRouteDecision.Candidate fallback = decision.fallbackCandidates().get(0);
+            long fallbackStartNanos = System.nanoTime();
+            try {
+                LlmCompletionResponse response = llmUsageGuard.executeCompletion(
+                        context.organizationId(), context.agentId(), workingMessages, memoryContext, knowledgeContext, toolsForThisCall,
+                        new ModelRouteOverride(fallback.provider(), fallback.model()));
+                steps.add(TraceStepRecord.llmCall(
+                        true, elapsedMillis(fallbackStartNanos), response.provider(), response.model(), response.inputTokens(),
+                        response.outputTokens(), null, decision.tier().name(), "FALLBACK_USED"));
+                return response;
+            } catch (RuntimeException fallbackEx) {
+                steps.add(TraceStepRecord.llmCall(
+                        false, elapsedMillis(fallbackStartNanos), fallback.provider(), fallback.model(), 0, 0, safeErrorMessage(fallbackEx),
+                        decision.tier().name(), "FALLBACK_ALSO_FAILED"));
+                throw ex;
+            }
+        }
+    }
+
+    /** A deterministic, in-memory approximation (no network call, no LLM classifier -- see the phase's own explicit requirement) -- roughly 4 characters per token, a common rough heuristic. Never claims exactness; used only to pick a context-window-compatible model and to estimate cost, both of which already tolerate approximation (see {@code ModelRoutingPolicy}). */
+    private int estimatePromptTokens(List<LlmMessage> workingMessages, String memoryContext, String knowledgeContext) {
+        int chars = 0;
+        for (LlmMessage message : workingMessages) {
+            chars += message.content() == null ? 0 : message.content().length();
+        }
+        chars += memoryContext == null ? 0 : memoryContext.length();
+        chars += knowledgeContext == null ? 0 : knowledgeContext.length();
+        return chars / 4;
     }
 
     private long elapsedMillis(long startNanos) {
@@ -220,6 +293,9 @@ public class AgentRuntime {
                 toolCallsExecuted++;
             }
             ToolResult result = resolution.get().result();
+            if (resolution.get().guardrailReasonCode() != null) {
+                steps.add(TraceStepRecord.guardrail(resolution.get().guardrailReasonCode(), result.success(), result.errorMessage()));
+            }
             steps.add(TraceStepRecord.toolCall(
                     result.toolName(), result.success(), elapsedMillis(startNanos), truncate(call.argumentsJson()),
                     truncate(result.resultJson()), result.errorMessage()));

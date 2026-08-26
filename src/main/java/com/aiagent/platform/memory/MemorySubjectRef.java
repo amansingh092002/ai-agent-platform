@@ -29,6 +29,9 @@ public record MemorySubjectRef(MemorySubjectType subjectType, String subjectId) 
     /** Visitor ids created for a voice call carry this prefix (see {@code VoiceChatService}) -- derived only from the telephony provider's own verified caller number, never from spoken content the model transcribed. */
     private static final String VOICE_VISITOR_ID_PREFIX = "voice:";
 
+    /** Visitor ids created for an Instagram conversation carry this prefix (see {@code InstagramChatService}) -- derived only from Meta's own verified sender IGSID, never from message text. */
+    private static final String INSTAGRAM_VISITOR_ID_PREFIX = "instagram:";
+
     public static MemorySubjectRef webVisitor(String visitorId) {
         return new MemorySubjectRef(MemorySubjectType.WEB_VISITOR, visitorId);
     }
@@ -55,6 +58,9 @@ public record MemorySubjectRef(MemorySubjectType subjectType, String subjectId) 
         }
         if (visitorId != null && visitorId.startsWith(VOICE_VISITOR_ID_PREFIX)) {
             return new MemorySubjectRef(MemorySubjectType.VOICE_CALLER, visitorId.substring(VOICE_VISITOR_ID_PREFIX.length()));
+        }
+        if (visitorId != null && visitorId.startsWith(INSTAGRAM_VISITOR_ID_PREFIX)) {
+            return new MemorySubjectRef(MemorySubjectType.INSTAGRAM_USER, visitorId.substring(INSTAGRAM_VISITOR_ID_PREFIX.length()));
         }
         return webVisitor(visitorId);
     }

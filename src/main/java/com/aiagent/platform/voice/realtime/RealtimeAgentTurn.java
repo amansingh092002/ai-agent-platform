@@ -23,6 +23,7 @@ import com.aiagent.platform.llm.ToolCall;
 import com.aiagent.platform.llm.ToolDefinition;
 import com.aiagent.platform.llm.ToolResult;
 import com.aiagent.platform.llm.UsageRequestStatus;
+import com.aiagent.platform.router.StreamingModelRouter;
 import com.aiagent.platform.tool.AgentToolLoopLimitExceededException;
 import com.aiagent.platform.tool.PendingApproval;
 import com.aiagent.platform.tool.ToolCallResolver;
@@ -89,6 +90,7 @@ public class RealtimeAgentTurn {
     private final LlmUsageGuard llmUsageGuard;
     private final PendingTransferRegistry pendingTransferRegistry;
     private final List<StreamingLlmProvider> streamingLlmProviders;
+    private final StreamingModelRouter streamingModelRouter;
     private final TransactionTemplate transactionTemplate;
 
     public RealtimeAgentTurn(
@@ -101,6 +103,7 @@ public class RealtimeAgentTurn {
             LlmUsageGuard llmUsageGuard,
             PendingTransferRegistry pendingTransferRegistry,
             List<StreamingLlmProvider> streamingLlmProviders,
+            StreamingModelRouter streamingModelRouter,
             PlatformTransactionManager transactionManager) {
         this.agentRepository = agentRepository;
         this.conversationRepository = conversationRepository;
@@ -111,7 +114,16 @@ public class RealtimeAgentTurn {
         this.llmUsageGuard = llmUsageGuard;
         this.pendingTransferRegistry = pendingTransferRegistry;
         this.streamingLlmProviders = streamingLlmProviders;
+        this.streamingModelRouter = streamingModelRouter;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
+    }
+
+    /** Same rough heuristic as {@code AgentRuntime#estimatePromptTokens} -- see its Javadoc. */
+    private int estimatePromptTokens(String utterance, String memoryContext, String knowledgeContext) {
+        int chars = utterance == null ? 0 : utterance.length();
+        chars += memoryContext == null ? 0 : memoryContext.length();
+        chars += knowledgeContext == null ? 0 : knowledgeContext.length();
+        return chars / 4;
     }
 
     public RealtimeAgentTurnResult run(RealtimeSessionContext sessionContext, int turnId, String utterance, RealtimeAgentTurnListener listener) {
@@ -122,13 +134,6 @@ public class RealtimeAgentTurn {
         Conversation conversation = conversationRepository.findByIdAndAgentId(sessionContext.getConversationId(), agent.getId())
                 .orElseThrow(ConversationNotFoundException::new);
 
-        Optional<StreamingLlmProvider> provider = streamingLlmProviders.stream()
-                .filter(p -> p.getProviderType() == agent.getProvider())
-                .findFirst();
-        if (provider.isEmpty()) {
-            return RealtimeAgentTurnResult.fallbackRequired();
-        }
-
         List<LlmMessage> workingMessages = new ArrayList<>(contextBuilder.loadHistory(conversation.getId()));
         workingMessages.add(new LlmMessage(LlmMessageRole.USER, utterance));
         String memoryContext = contextBuilder.buildMemoryContext(agent, conversation);
@@ -136,6 +141,23 @@ public class RealtimeAgentTurn {
         List<ToolDefinition> availableTools = toolCallResolver.resolveAvailableTools(agent);
         Set<String> enabledToolNames = toolCallResolver.toNameSet(availableTools);
         ToolExecutionContext toolContext = toolCallResolver.buildContext(agent, conversation);
+
+        // Phase N: routed ONCE per turn (never per streaming round -- voice's latency budget
+        // does not afford recomputing this live), reusing the EXACT SAME ModelRoutingPolicy the
+        // non-streaming path uses (see StreamingModelRouter's Javadoc). A FIXED-mode agent (the
+        // default -- see the V27 migration) always gets this decision back unchanged: its own
+        // configured provider/model, exactly as every pre-Phase-N voice turn already did.
+        int approxPromptTokens = estimatePromptTokens(utterance, memoryContext, knowledgeContext);
+        com.aiagent.platform.router.ModelRouteDecision routeDecision = streamingModelRouter.route(
+                agent, !availableTools.isEmpty(), knowledgeContext != null && !knowledgeContext.isBlank(),
+                memoryContext != null && !memoryContext.isBlank(), approxPromptTokens, 0, 0, false);
+
+        Optional<StreamingLlmProvider> provider = streamingLlmProviders.stream()
+                .filter(p -> p.getProviderType() == routeDecision.provider())
+                .findFirst();
+        if (provider.isEmpty()) {
+            return RealtimeAgentTurnResult.fallbackRequired();
+        }
 
         StringBuilder fullAssistantText = new StringBuilder();
         int toolCallsExecuted = 0;
@@ -145,7 +167,9 @@ public class RealtimeAgentTurn {
                 return RealtimeAgentTurnResult.abortedStale();
             }
             List<ToolDefinition> toolsForThisRound = toolCallsExecuted < toolCallResolver.maxToolCallsPerRequest() ? availableTools : List.of();
-            RoundResult round = runOneStreamingRound(provider.get(), agent, workingMessages, memoryContext, knowledgeContext, toolsForThisRound, sessionContext, turnId, listener);
+            RoundResult round = runOneStreamingRound(
+                    provider.get(), agent, routeDecision.model(), workingMessages, memoryContext, knowledgeContext, toolsForThisRound, sessionContext,
+                    turnId, listener);
 
             if (round.kind() == RoundResult.Kind.ABORTED) {
                 return RealtimeAgentTurnResult.abortedStale();
@@ -210,6 +234,7 @@ public class RealtimeAgentTurn {
     private RoundResult runOneStreamingRound(
             StreamingLlmProvider provider,
             Agent agent,
+            String routedModel,
             List<LlmMessage> workingMessages,
             String memoryContext,
             String knowledgeContext,
@@ -225,8 +250,11 @@ public class RealtimeAgentTurn {
             return RoundResult.failed();
         }
 
+        // Phase N: uses StreamingModelRouter's chosen model (see #run) rather than always
+        // reservation.agent().getModel() -- for a FIXED-mode agent these are always identical, so
+        // this is a no-op change in behavior for every pre-Phase-N agent.
         LlmCompletionRequest request = new LlmCompletionRequest(
-                reservation.agent().getModel(),
+                routedModel,
                 LlmUsageGuard.buildSystemPrompt(reservation.agent().getSystemPrompt(), memoryContext, knowledgeContext),
                 workingMessages,
                 reservation.agent().getTemperature(),
@@ -248,8 +276,8 @@ public class RealtimeAgentTurn {
             handle.cancel();
         }
 
-        LlmProviderType provType = reservation.agent().getProvider();
-        String model = reservation.agent().getModel();
+        LlmProviderType provType = provider.getProviderType();
+        String model = routedModel;
         return switch (roundListener.outcome) {
             case COMPLETED -> {
                 llmUsageGuard.finalizeStreamingCompletion(

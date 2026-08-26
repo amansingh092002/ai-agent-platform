@@ -16,5 +16,7 @@ public enum TraceStepType {
     TOOL_CALL,
     APPROVAL,
     FINAL_RESPONSE,
-    ERROR
+    ERROR,
+    /** Phase M: a {@code GuardrailEngine} decision worth surfacing in the trace (a block/deny/escalate/redact, or a flagged allow) -- see {@code TraceStepRecord#guardrail}. */
+    GUARDRAIL
 }

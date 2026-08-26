@@ -95,11 +95,38 @@ export function TraceIcon(props: SVGProps<SVGSVGElement>) {
   )
 }
 
+export function AnalyticsIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M4 20V10M10 20V4M16 20v-7M22 20V13" />
+    </svg>
+  )
+}
+
 export function EvaluationIcon(props: SVGProps<SVGSVGElement>) {
   return (
     <svg {...base} {...props}>
       <path d="M9 3h6l1 3h3a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3z" />
       <path d="M9 13l2 2 4-4" />
+    </svg>
+  )
+}
+
+export function JourneyIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg {...base} {...props}>
+      <circle cx="5" cy="6" r="2" />
+      <circle cx="19" cy="18" r="2" />
+      <path d="M5 8v3a4 4 0 0 0 4 4h6a4 4 0 0 1 4 4" />
+    </svg>
+  )
+}
+
+export function CustomerIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg {...base} {...props}>
+      <circle cx="12" cy="8" r="4" />
+      <path d="M4 20c0-4 4-6 8-6s8 2 8 6" />
     </svg>
   )
 }

@@ -191,7 +191,7 @@ export function EvaluationDatasetDetailPage() {
         <AsyncBoundary data={runs} isLoading={runsLoading} error={runsError} onRetry={reloadRuns} loadingLabel="Loading runs...">
           {(items) =>
             items.length === 0 ? (
-              <EmptyState title="No runs yet" description="Click \"Run evaluation\" to execute every enabled case." />
+              <EmptyState title="No runs yet" description='Click "Run evaluation" to execute every enabled case.' />
             ) : (
               <div style={{ overflowX: 'auto' }}>
                 <table className={styles.table}>

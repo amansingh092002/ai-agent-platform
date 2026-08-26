@@ -14,5 +14,6 @@ public record EvaluationCaseResponse(
         Integer maxTotalTokens,
         BigDecimal maxEstimatedCostUsd,
         boolean requireApproval,
-        boolean enabled) {
+        boolean enabled,
+        String expectedModelTier) {
 }

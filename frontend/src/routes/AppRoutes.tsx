@@ -20,6 +20,17 @@ import { ConversationListPage } from '../pages/conversations/ConversationListPag
 import { ConversationDetailPage } from '../pages/conversations/ConversationDetailPage'
 import { CallsListPage } from '../pages/calls/CallsListPage'
 import { ApprovalsListPage } from '../pages/approvals/ApprovalsListPage'
+import { AnalyticsPage } from '../pages/analytics/AnalyticsPage'
+import { TracesListPage } from '../pages/traces/TracesListPage'
+import { TraceDetailPage } from '../pages/traces/TraceDetailPage'
+import { EvaluationDatasetsPage } from '../pages/evaluations/EvaluationDatasetsPage'
+import { EvaluationDatasetDetailPage } from '../pages/evaluations/EvaluationDatasetDetailPage'
+import { JourneysListPage } from '../pages/journeys/JourneysListPage'
+import { JourneyFormPage } from '../pages/journeys/JourneyFormPage'
+import { JourneyExecutionsPage } from '../pages/journeys/JourneyExecutionsPage'
+import { JourneyExecutionDetailPage } from '../pages/journeys/JourneyExecutionDetailPage'
+import { CustomersListPage } from '../pages/customers/CustomersListPage'
+import { CustomerProfilePage } from '../pages/customers/CustomerProfilePage'
 import { UsagePage } from '../pages/UsagePage'
 import { NotFoundPage } from '../pages/NotFoundPage'
 
@@ -57,6 +68,18 @@ export function AppRoutes() {
             <Route path="/organizations/:organizationId/calls" element={<CallsListPage />} />
             <Route path="/organizations/:organizationId/usage" element={<UsagePage />} />
             <Route path="/organizations/:organizationId/approvals" element={<ApprovalsListPage />} />
+            <Route path="/organizations/:organizationId/analytics" element={<AnalyticsPage />} />
+            <Route path="/organizations/:organizationId/traces" element={<TracesListPage />} />
+            <Route path="/organizations/:organizationId/traces/:traceId" element={<TraceDetailPage />} />
+            <Route path="/organizations/:organizationId/evaluations" element={<EvaluationDatasetsPage />} />
+            <Route path="/organizations/:organizationId/evaluations/:datasetId" element={<EvaluationDatasetDetailPage />} />
+            <Route path="/organizations/:organizationId/journeys" element={<JourneysListPage />} />
+            <Route path="/organizations/:organizationId/journeys/executions" element={<JourneyExecutionsPage />} />
+            <Route path="/organizations/:organizationId/journeys/executions/:executionId" element={<JourneyExecutionDetailPage />} />
+            <Route path="/organizations/:organizationId/journeys/new" element={<JourneyFormPage />} />
+            <Route path="/organizations/:organizationId/journeys/:journeyId" element={<JourneyFormPage />} />
+            <Route path="/organizations/:organizationId/customers" element={<CustomersListPage />} />
+            <Route path="/organizations/:organizationId/customers/:customerId" element={<CustomerProfilePage />} />
           </Route>
         </Route>
       </Route>

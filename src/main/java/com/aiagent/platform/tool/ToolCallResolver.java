@@ -3,6 +3,9 @@ package com.aiagent.platform.tool;
 import com.aiagent.platform.agent.Agent;
 import com.aiagent.platform.common.web.CorrelationIdFilter;
 import com.aiagent.platform.conversation.Conversation;
+import com.aiagent.platform.guardrail.GuardrailContext;
+import com.aiagent.platform.guardrail.GuardrailEngine;
+import com.aiagent.platform.guardrail.PolicyDecision;
 import com.aiagent.platform.llm.ToolCall;
 import com.aiagent.platform.llm.ToolDefinition;
 import com.aiagent.platform.llm.ToolResult;
@@ -35,6 +38,7 @@ public class ToolCallResolver {
     private final ToolExecutor toolExecutor;
     private final ToolPolicyEngine toolPolicyEngine;
     private final AgentToolRepository agentToolRepository;
+    private final GuardrailEngine guardrailEngine;
     private final int maxToolCallsPerRequest;
     private final int maxLoopIterations;
 
@@ -43,12 +47,14 @@ public class ToolCallResolver {
             ToolExecutor toolExecutor,
             ToolPolicyEngine toolPolicyEngine,
             AgentToolRepository agentToolRepository,
+            GuardrailEngine guardrailEngine,
             @Value("${app.tools.max-tool-calls-per-request:5}") int maxToolCallsPerRequest,
             @Value("${app.tools.max-loop-iterations:5}") int maxLoopIterations) {
         this.toolRegistry = toolRegistry;
         this.toolExecutor = toolExecutor;
         this.toolPolicyEngine = toolPolicyEngine;
         this.agentToolRepository = agentToolRepository;
+        this.guardrailEngine = guardrailEngine;
         this.maxToolCallsPerRequest = maxToolCallsPerRequest;
         this.maxLoopIterations = maxLoopIterations;
     }
@@ -111,15 +117,41 @@ public class ToolCallResolver {
             return Optional.of(new Resolution(toolExecutor.execute(call, context), true));
         }
 
-        ToolExecutionPolicy policy = toolPolicyEngine.decide(context.agentId(), call.toolName());
+        ToolExecutionPolicy basePolicy = toolPolicyEngine.decide(context.agentId(), call.toolName());
+        PolicyDecision guardrailDecision = guardrailEngine.evaluateToolExecution(
+                GuardrailContext.forTool(context.organizationId(), context.agentId(), context.conversationId(), context.dryRun(), call.toolName(), call.argumentsJson()));
+        ToolExecutionPolicy policy = combineWithGuardrail(basePolicy, guardrailDecision);
+        String guardrailReasonCode = policy != basePolicy || guardrailDecision.flagged() ? guardrailDecision.reasonCode() : null;
+
         return switch (policy) {
             case DENY -> Optional.of(new Resolution(
-                    ToolResult.failure(call.id(), call.toolName(), "This action is not permitted by current policy"), false));
+                    ToolResult.failure(call.id(), call.toolName(), "This action is not permitted by current policy"), false, guardrailReasonCode));
             case REQUIRE_APPROVAL -> Optional.empty();
-            case AUTO_EXECUTE -> Optional.of(new Resolution(toolExecutor.execute(call, context), true));
+            case AUTO_EXECUTE -> Optional.of(new Resolution(toolExecutor.execute(call, context), true, guardrailReasonCode));
         };
     }
 
-    public record Resolution(ToolResult result, boolean consumedBudget) {
+    /**
+     * Combines {@code ToolPolicyEngine}'s existing tool-level decision with the organization/
+     * agent-level guardrail decision -- ALWAYS toward the stricter outcome, NEVER loosening the
+     * tool's own policy (see {@link GuardrailEngine}'s Javadoc's precedence rule). A guardrail
+     * {@code ESCALATE}/{@code BLOCK_AND_RESPOND} on a tool call has no direct {@code
+     * ToolExecutionPolicy} equivalent -- both are treated as {@code DENY} for execution purposes
+     * (the model still receives a safe failure result and may still produce a final answer).
+     */
+    private ToolExecutionPolicy combineWithGuardrail(ToolExecutionPolicy basePolicy, PolicyDecision guardrailDecision) {
+        return switch (guardrailDecision.action()) {
+            case DENY, ESCALATE, BLOCK_AND_RESPOND -> ToolExecutionPolicy.DENY;
+            case REQUIRE_APPROVAL -> basePolicy == ToolExecutionPolicy.DENY ? ToolExecutionPolicy.DENY : ToolExecutionPolicy.REQUIRE_APPROVAL;
+            case ALLOW, REDACT -> basePolicy;
+        };
+    }
+
+    /** {@code guardrailReasonCode} is non-null only when a guardrail decision actually changed (or flagged) the outcome -- see {@link AgentRuntime#processToolCalls}, which surfaces it as a separate {@code GUARDRAIL} trace step. */
+    public record Resolution(ToolResult result, boolean consumedBudget, String guardrailReasonCode) {
+
+        public Resolution(ToolResult result, boolean consumedBudget) {
+            this(result, consumedBudget, null);
+        }
     }
 }

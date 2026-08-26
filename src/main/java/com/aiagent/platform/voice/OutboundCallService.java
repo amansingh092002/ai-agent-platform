@@ -78,6 +78,31 @@ public class OutboundCallService {
             OutboundCallPurpose purpose, LocalDateTime scheduledAt, String timezone, UUID relatedLeadId, UUID relatedAppointmentId) {
         requireManage(organizationId, callerId);
         requireSameOrganizationAgent(organizationId, agentId);
+        return scheduleInternal(organizationId, agentId, phoneNumber, customerIdentity, purpose, scheduledAt, timezone, relatedLeadId, relatedAppointmentId);
+    }
+
+    /**
+     * The trusted, system-triggered twin of {@link #schedule} -- used by {@code
+     * com.aiagent.platform.journey.JourneyActionExecutor} for a journey-initiated call, which has
+     * no human {@code callerId} to check RBAC against (mirrors {@code LeadCaptureTool} calling
+     * {@code LeadService#captureLead} directly, bypassing the RBAC-gated human entry point,
+     * because the caller is itself an already-trusted internal system, not an HTTP request acting
+     * on a user's behalf). Still runs every tenant/plan safety check {@link #schedule} does
+     * (same-organization agent, {@link BillingCapability#VOICE}) -- only the RBAC permission
+     * check is skipped, since RBAC governs human actions, not internal automation (see the phase's
+     * own explicit "queued action must be revalidated at execution time" requirement, which is
+     * exactly why the caller is expected to call this fresh rather than caching entitlement).
+     */
+    public OutboundCallSchedule scheduleSystemTriggered(
+            UUID organizationId, UUID agentId, String phoneNumber, String customerIdentity,
+            OutboundCallPurpose purpose, LocalDateTime scheduledAt, String timezone, UUID relatedLeadId, UUID relatedAppointmentId) {
+        requireSameOrganizationAgent(organizationId, agentId);
+        return scheduleInternal(organizationId, agentId, phoneNumber, customerIdentity, purpose, scheduledAt, timezone, relatedLeadId, relatedAppointmentId);
+    }
+
+    private OutboundCallSchedule scheduleInternal(
+            UUID organizationId, UUID agentId, String phoneNumber, String customerIdentity,
+            OutboundCallPurpose purpose, LocalDateTime scheduledAt, String timezone, UUID relatedLeadId, UUID relatedAppointmentId) {
         planLimitService.requireCapability(organizationId, BillingCapability.VOICE);
 
         return transactionTemplate.execute(status -> {

@@ -103,6 +103,65 @@ app:
       base-url: ${OPENAI_BASE_URL:https://api.openai.com}
       connect-timeout-seconds: ${OPENAI_CONNECT_TIMEOUT_SECONDS:10}
       read-timeout-seconds: ${OPENAI_READ_TIMEOUT_SECONDS:60}
+    models:
+      # Model Router + Cost Optimization (see ModelCatalog/ModelRoutingPolicy). The ONE centralized
+      # place model capability/tier metadata lives -- no model id or capability is ever hardcoded
+      # in an `if (model.equals("..."))` check anywhere else in this codebase. Deliberately carries
+      # NO pricing fields -- cost estimation reuses the existing LlmPricingService exclusively (see
+      # UnknownLlmPricingService's Javadoc: no real pricing data exists in this codebase yet, so
+      # every route decision's estimatedCost is null/costEstimated=false until that changes -- never
+      # a fabricated number here). Context window sizes below are illustrative operator defaults,
+      # not a claim of exact provider specifications -- adjust per your actual deployed models.
+      assumed-output-tokens-for-estimation: ${APP_LLM_MODELS_ASSUMED_OUTPUT_TOKENS:300}
+      catalog:
+        - provider: ANTHROPIC
+          model-id: claude-haiku-4-5-20251001
+          display-name: Claude Haiku (Fast)
+          tier: FAST
+          supports-tool-calling: true
+          supports-streaming: true
+          context-window-tokens: 200000
+          enabled: true
+        - provider: ANTHROPIC
+          model-id: claude-sonnet-5
+          display-name: Claude Sonnet (Balanced)
+          tier: BALANCED
+          supports-tool-calling: true
+          supports-streaming: true
+          context-window-tokens: 200000
+          enabled: true
+        - provider: ANTHROPIC
+          model-id: claude-opus-5
+          display-name: Claude Opus (Premium)
+          tier: PREMIUM
+          supports-tool-calling: true
+          supports-streaming: true
+          context-window-tokens: 200000
+          enabled: true
+        - provider: OPENAI
+          model-id: gpt-5-mini
+          display-name: GPT-5 Mini (Fast)
+          tier: FAST
+          supports-tool-calling: true
+          supports-streaming: true
+          context-window-tokens: 128000
+          enabled: true
+        - provider: OPENAI
+          model-id: gpt-5
+          display-name: GPT-5 (Balanced)
+          tier: BALANCED
+          supports-tool-calling: true
+          supports-streaming: true
+          context-window-tokens: 128000
+          enabled: true
+        - provider: OPENAI
+          model-id: gpt-5-pro
+          display-name: GPT-5 Pro (Premium)
+          tier: PREMIUM
+          supports-tool-calling: true
+          supports-streaming: true
+          context-window-tokens: 128000
+          enabled: true
   tools:
     # AgentRuntime's tool-calling loop hard limits -- see its Javadoc. Never allow an infinite
     # loop: max-loop-iterations bounds LLM round-trips per chat request, max-tool-calls-per-request
@@ -170,6 +229,21 @@ app:
     # Postgres-only -- a scheduled job deletes agent_traces rows (and their agent_trace_steps,
     # via ON DELETE CASCADE) older than this many days. <= 0 disables cleanup entirely.
     retention-days: ${APP_TRACE_RETENTION_DAYS:90}
+  guardrails:
+    # Guardrails + Policy Expansion (see GuardrailEngine/GuardrailPolicyResolver). These are the
+    # PLATFORM-level safety floor -- see GuardrailEngine's Javadoc on precedence -- an
+    # organization/agent policy can only ADD MORE restriction on top of these, never loosen them.
+    default-max-response-length: ${APP_GUARDRAILS_DEFAULT_MAX_RESPONSE_LENGTH:4000}
+    default-max-email-recipients: ${APP_GUARDRAILS_DEFAULT_MAX_EMAIL_RECIPIENTS:1}
+    # One of: ALLOW, REDACT, BLOCK_AND_RESPOND, ESCALATE.
+    default-pii-action: ${APP_GUARDRAILS_DEFAULT_PII_ACTION:REDACT}
+    # One of: ALLOW (flag only, see GuardrailEngine's Javadoc), ESCALATE, BLOCK_AND_RESPOND.
+    default-prompt-injection-action: ${APP_GUARDRAILS_DEFAULT_PROMPT_INJECTION_ACTION:ALLOW}
+    # Comma-separated phrases every organization's input guardrail additionally blocks/escalates
+    # on top of its own configured topics -- empty by default (no platform-wide topic list is
+    # imposed; every organization configures its own via the Guardrails settings API).
+    platform-blocked-topics: ${APP_GUARDRAILS_PLATFORM_BLOCKED_TOPICS:}
+    platform-escalation-topics: ${APP_GUARDRAILS_PLATFORM_ESCALATION_TOPICS:}
   billing:
     # Billing + Stripe Integration phase (see PlanLimits/BillingPlansProperties/PlanLimitService).
     # Deliberately NOT here: STRIPE_SECRET_KEY/STRIPE_WEBHOOK_SECRET/STRIPE_PRICE_*/
@@ -202,6 +276,9 @@ app:
         whatsapp-enabled: false
         voice-enabled: false
         max-voice-minutes-per-month: 0
+        instagram-enabled: false
+        journey-automation-enabled: false
+        allowed-model-tiers: [FAST]
       starter:
         monthly-request-limit: 1000
         monthly-input-token-limit: 500000
@@ -218,6 +295,9 @@ app:
         whatsapp-enabled: false
         voice-enabled: false
         max-voice-minutes-per-month: 0
+        instagram-enabled: false
+        journey-automation-enabled: false
+        allowed-model-tiers: [FAST, BALANCED]
       pro:
         monthly-request-limit: 5000
         monthly-input-token-limit: 2500000
@@ -234,6 +314,9 @@ app:
         whatsapp-enabled: true
         voice-enabled: true
         max-voice-minutes-per-month: 500
+        instagram-enabled: true
+        journey-automation-enabled: true
+        allowed-model-tiers: [FAST, BALANCED, PREMIUM]
       business:
         monthly-request-limit: 25000
         monthly-input-token-limit: 15000000
@@ -250,6 +333,9 @@ app:
         whatsapp-enabled: true
         voice-enabled: true
         max-voice-minutes-per-month: -1
+        instagram-enabled: true
+        journey-automation-enabled: true
+        allowed-model-tiers: [FAST, BALANCED, PREMIUM]
   whatsapp:
     # WhatsApp Channel Integration (see WhatsAppApiClient/WhatsAppWebhookService). Deliberately
     # NOT here: META_WHATSAPP_APP_ID/META_WHATSAPP_APP_SECRET/META_WHATSAPP_VERIFY_TOKEN/
@@ -260,6 +346,30 @@ app:
     api-base-url: ${META_WHATSAPP_API_BASE_URL:https://graph.facebook.com/v20.0}
     connect-timeout-seconds: ${META_WHATSAPP_CONNECT_TIMEOUT_SECONDS:10}
     read-timeout-seconds: ${META_WHATSAPP_READ_TIMEOUT_SECONDS:15}
+  instagram:
+    # Instagram Channel Integration (see InstagramApiClient/InstagramWebhookService). Deliberately
+    # NOT here: META_INSTAGRAM_APP_ID/META_INSTAGRAM_APP_SECRET/META_INSTAGRAM_VERIFY_TOKEN/
+    # META_INSTAGRAM_REDIRECT_URI/APP_INSTAGRAM_ENCRYPTION_KEY -- read directly from the
+    # environment by the components that use them, never required to start the app on any
+    # profile: an organization that never connects Instagram is entirely unaffected.
+    #
+    # Uses a CLASSIC server-redirect OAuth flow (the existing OAuthState mechanism, same as Google
+    # Calendar/HubSpot) -- NOT WhatsApp's Embedded Signup popup. Instagram Messaging (both
+    # "Instagram API with Instagram Login" and the older "Instagram API with Facebook Login") is a
+    # standard OAuth 2.0 authorization-code redirect, unlike WhatsApp Cloud API's own separate
+    # Embedded Signup JS-SDK product -- see InstagramOAuthService's Javadoc for the full reasoning.
+    #
+    # auth-base-url/token-base-url/oauth-scopes reflect this phase's best-effort understanding of
+    # Meta's CURRENT (as of this phase's implementation) "Instagram API with Instagram Login"
+    # product -- verify against Meta's live developer documentation before production use; these
+    # endpoints/scope names have changed more than once in Meta's own history. See the README's
+    # "Meta one-time setup" section.
+    auth-base-url: ${META_INSTAGRAM_AUTH_BASE_URL:https://www.instagram.com/oauth/authorize}
+    token-base-url: ${META_INSTAGRAM_TOKEN_BASE_URL:https://api.instagram.com}
+    api-base-url: ${META_INSTAGRAM_API_BASE_URL:https://graph.instagram.com/v21.0}
+    oauth-scopes: ${META_INSTAGRAM_OAUTH_SCOPES:instagram_business_basic,instagram_business_manage_messages}
+    connect-timeout-seconds: ${META_INSTAGRAM_CONNECT_TIMEOUT_SECONDS:10}
+    read-timeout-seconds: ${META_INSTAGRAM_READ_TIMEOUT_SECONDS:15}
   voice:
     # Voice Workforce Platform (see TwilioApiClient/VoiceWebhookController/OutboundCallService).
     # Deliberately NOT here: TWILIO_ACCOUNT_SID/TWILIO_AUTH_TOKEN/TWILIO_PHONE_NUMBER/
@@ -340,6 +450,28 @@ app:
       # many gather/status callbacks in quick succession, all from the same telephony provider IP.
       max-requests: ${RATE_LIMIT_VOICE_WEBHOOK_MAX_REQUESTS:300}
       window-seconds: ${RATE_LIMIT_VOICE_WEBHOOK_WINDOW_SECONDS:60}
+    instagram-webhook:
+      # Same reasoning/shape as whatsapp-webhook -- keyed per client IP only (Meta's own IPs).
+      max-requests: ${RATE_LIMIT_INSTAGRAM_WEBHOOK_MAX_REQUESTS:120}
+      window-seconds: ${RATE_LIMIT_INSTAGRAM_WEBHOOK_WINDOW_SECONDS:60}
+  journey:
+    # Phase Q: Customer 360 + Cross-Channel Journey Automation. Nothing here is required to start
+    # the app -- JourneyScheduler is a genuine no-op whenever there are no due executions, which is
+    # the default in every test context and for any organization that never enables journey
+    # automation.
+    scheduler:
+      poll-interval-seconds: ${APP_JOURNEY_POLL_INTERVAL_SECONDS:30}
+      batch-size: ${APP_JOURNEY_SCHEDULER_BATCH_SIZE:50}
+    max-transitions: ${APP_JOURNEY_MAX_TRANSITIONS:50}
+    max-attempts-per-step: ${APP_JOURNEY_MAX_ATTEMPTS_PER_STEP:3}
+    retry-delay-minutes: ${APP_JOURNEY_RETRY_DELAY_MINUTES:60}
+    max-active-executions-per-organization: ${APP_JOURNEY_MAX_ACTIVE_EXECUTIONS_PER_ORGANIZATION:500}
+    max-active-executions-per-journey: ${APP_JOURNEY_MAX_ACTIVE_EXECUTIONS_PER_JOURNEY:200}
+    rate-limit:
+      # A per-organization-per-channel ceiling on successful outbound journey actions -- protects
+      # against a misconfigured journey looping into a de-facto message-spam engine (section 28's
+      # explicit "never bypass public channel protection" spirit, applied to proactive outreach).
+      max-actions-per-channel-per-hour: ${APP_JOURNEY_MAX_ACTIONS_PER_CHANNEL_PER_HOUR:50}
   knowledge:
     upload:
       # Deliberately modest for this phase's small supported format set (PDF/TXT/Markdown) --

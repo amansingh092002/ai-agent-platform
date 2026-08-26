@@ -1,0 +1,56 @@
+.rangeButtons {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.funnel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.funnelStep {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-surface-muted, var(--color-surface));
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md, 8px);
+}
+
+.funnelLabel {
+  font-size: 0.85rem;
+  color: var(--color-text-muted);
+}
+
+.funnelValue {
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+.funnelArrow {
+  align-self: center;
+  color: var(--color-text-muted);
+  font-size: 0.9rem;
+}
+
+.valueLabel {
+  display: inline-block;
+  margin-top: var(--space-1);
+  font-size: 0.72rem;
+  color: var(--color-text-muted);
+  font-style: italic;
+}
+
+.formRow {
+  display: flex;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  align-items: flex-end;
+}
+
+.formRow > * {
+  min-width: 160px;
+}

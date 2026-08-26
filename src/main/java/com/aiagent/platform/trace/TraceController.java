@@ -78,6 +78,6 @@ public class TraceController {
         return new AgentTraceStepResponse(
                 step.getId(), step.getStepType().name(), step.getName(), step.isSuccess(), step.getStartedAt(), step.getDurationMs(),
                 step.getInputSummary(), step.getOutputSummary(), step.getInputTokens(), step.getOutputTokens(), step.getModel(),
-                step.getProvider(), step.getErrorMessage(), step.getSequenceNumber());
+                step.getProvider(), step.getErrorMessage(), step.getSequenceNumber(), step.getModelTier(), step.getRouteReason());
     }
 }

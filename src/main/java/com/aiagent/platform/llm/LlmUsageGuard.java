@@ -142,6 +142,32 @@ public class LlmUsageGuard {
             String memoryContext,
             String knowledgeContext,
             List<ToolDefinition> tools) {
+        return executeCompletion(organizationId, agentId, messages, memoryContext, knowledgeContext, tools, null);
+    }
+
+    /**
+     * Same as {@link #executeCompletion(UUID, UUID, List, String, String, List)}, with one
+     * addition: {@code routeOverride}, when non-null, is used INSTEAD of the agent's own
+     * configured {@code provider}/{@code model} for this one call -- the ONLY seam {@code
+     * ModelRouter} (Phase N) has into this class. {@code null} (what every pre-Phase-N caller,
+     * and every {@code ModelRoutingMode#FIXED} agent, still effectively gets) preserves the
+     * original behavior byte-for-byte: the agent's own configuration is used, exactly as before.
+     *
+     * <p><strong>Hard safety boundary (never weakened by this addition):</strong> quota checking,
+     * reservation, and finalization are completely unchanged -- they still resolve/lock/validate
+     * the SAME {@link OrganizationLlmQuota} row and insert/finalize the SAME {@link
+     * LlmUsageRecord}, just tagged with whichever provider/model actually ends up being called
+     * (the override, if present, or the agent's own). {@code ModelRouter} never sees, and cannot
+     * influence, any of that -- see its own Javadoc.
+     */
+    public LlmCompletionResponse executeCompletion(
+            UUID organizationId,
+            UUID agentId,
+            List<LlmMessage> messages,
+            String memoryContext,
+            String knowledgeContext,
+            List<ToolDefinition> tools,
+            com.aiagent.platform.router.ModelRouteOverride routeOverride) {
         ReservedRequest reserved = transactionTemplate.execute(status -> {
             Agent resolved = agentRepository.findByIdAndOrganizationId(agentId, organizationId)
                     .orElseThrow(AgentNotFoundException::new);
@@ -153,14 +179,18 @@ public class LlmUsageGuard {
                     .orElseThrow(() -> new LlmQuotaExceededException(LlmQuotaExceededReason.NO_QUOTA_CONFIGURED));
             validateQuota(organizationId, quota);
 
-            LlmUsageRecord reservation = reserveUsageRecord(organizationId, agentId, resolved.getProvider(), resolved.getModel());
+            LlmProviderType effectiveProvider = routeOverride != null ? routeOverride.provider() : resolved.getProvider();
+            String effectiveModel = routeOverride != null ? routeOverride.model() : resolved.getModel();
+            LlmUsageRecord reservation = reserveUsageRecord(organizationId, agentId, effectiveProvider, effectiveModel);
             return new ReservedRequest(resolved, reservation.getId());
         });
 
         Agent agent = reserved.agent();
-        LlmProvider provider = resolveProvider(agent.getProvider());
+        LlmProviderType effectiveProvider = routeOverride != null ? routeOverride.provider() : agent.getProvider();
+        String effectiveModel = routeOverride != null ? routeOverride.model() : agent.getModel();
+        LlmProvider provider = resolveProvider(effectiveProvider);
         LlmCompletionRequest request = new LlmCompletionRequest(
-                agent.getModel(),
+                effectiveModel,
                 buildSystemPrompt(agent.getSystemPrompt(), memoryContext, knowledgeContext),
                 messages,
                 agent.getTemperature(),
@@ -172,7 +202,7 @@ public class LlmUsageGuard {
             response = provider.complete(request);
         } catch (RuntimeException ex) {
             transactionTemplate.executeWithoutResult(status -> finalizeUsage(
-                    reserved.usageRecordId(), agent.getProvider(), agent.getModel(), 0, 0, 0, UsageRequestStatus.FAILURE));
+                    reserved.usageRecordId(), effectiveProvider, effectiveModel, 0, 0, 0, UsageRequestStatus.FAILURE));
             throw ex;
         }
 

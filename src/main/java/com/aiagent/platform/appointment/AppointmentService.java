@@ -1,6 +1,22 @@
 package com.aiagent.platform.appointment;
 
+import com.aiagent.platform.analytics.OutcomeEventService;
+import com.aiagent.platform.analytics.OutcomeSourceType;
+import com.aiagent.platform.analytics.OutcomeStatus;
+import com.aiagent.platform.analytics.OutcomeType;
 import com.aiagent.platform.calendar.CalendarConnectionStatus;
+import com.aiagent.platform.conversation.Conversation;
+import com.aiagent.platform.conversation.ConversationChannel;
+import com.aiagent.platform.conversation.ConversationRepository;
+import com.aiagent.platform.customer360.CustomerChannelIdentity;
+import com.aiagent.platform.customer360.CustomerIdentityService;
+import com.aiagent.platform.journey.JourneyTriggerService;
+import com.aiagent.platform.journey.JourneyTriggerType;
+import com.aiagent.platform.lead.Lead;
+import com.aiagent.platform.lead.LeadRepository;
+import com.aiagent.platform.memory.MemorySubjectRef;
+import com.aiagent.platform.organization.OrganizationMember;
+import com.aiagent.platform.organization.OrganizationMembershipService;
 import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -8,7 +24,11 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Provider-agnostic orchestration: {@code CheckAvailabilityTool}/{@code BookAppointmentTool}
@@ -31,10 +51,38 @@ import org.springframework.stereotype.Service;
 @Service
 public class AppointmentService {
 
-    private final BookingProviderResolver bookingProviderResolver;
+    private static final Logger log = LoggerFactory.getLogger(AppointmentService.class);
+    private static final String PERMISSION_AGENT_MANAGE = "AGENT_MANAGE";
 
-    public AppointmentService(BookingProviderResolver bookingProviderResolver) {
+    private final BookingProviderResolver bookingProviderResolver;
+    private final AppointmentRepository appointmentRepository;
+    private final OrganizationMembershipService organizationMembershipService;
+    private final OutcomeEventService outcomeEventService;
+    private final ConversationRepository conversationRepository;
+    private final LeadRepository leadRepository;
+    private final CustomerIdentityService customerIdentityService;
+    private final JourneyTriggerService journeyTriggerService;
+    private final TransactionTemplate transactionTemplate;
+
+    public AppointmentService(
+            BookingProviderResolver bookingProviderResolver,
+            AppointmentRepository appointmentRepository,
+            OrganizationMembershipService organizationMembershipService,
+            OutcomeEventService outcomeEventService,
+            ConversationRepository conversationRepository,
+            LeadRepository leadRepository,
+            CustomerIdentityService customerIdentityService,
+            JourneyTriggerService journeyTriggerService,
+            PlatformTransactionManager transactionManager) {
         this.bookingProviderResolver = bookingProviderResolver;
+        this.appointmentRepository = appointmentRepository;
+        this.organizationMembershipService = organizationMembershipService;
+        this.outcomeEventService = outcomeEventService;
+        this.conversationRepository = conversationRepository;
+        this.leadRepository = leadRepository;
+        this.customerIdentityService = customerIdentityService;
+        this.journeyTriggerService = journeyTriggerService;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
     /** Returns an empty list (never an error) for a non-working day, a date with no remaining slots, or a degraded provider -- "no availability" is a normal, expected outcome from the caller's perspective, not a failure. */
@@ -97,7 +145,89 @@ public class AppointmentService {
 
         BookingRequest request = new BookingRequest(
                 organizationId, agentId, conversationId, customerName, customerEmail, customerPhone, startTime, endTime, zone.getId());
-        return resolution.provider().book(request, config);
+        BookingResult result = resolution.provider().book(request, config);
+        if (result.success()) {
+            outcomeEventService.record(
+                    organizationId, agentId, conversationId, OutcomeType.APPOINTMENT_BOOKED, OutcomeStatus.SUCCESS,
+                    OutcomeSourceType.APPOINTMENT, result.appointmentId(), null);
+            triggerAppointmentBookedJourneys(organizationId, agentId, conversationId);
+        }
+        return result;
+    }
+
+    /**
+     * Phase Q: mirrors {@code LeadService}'s identical "resolve the trusted customer identity,
+     * never fail the real domain write" pattern. Reuses an existing {@code Lead} already captured
+     * on this conversation (and therefore its already-resolved {@code customerId}) where one
+     * exists, so a lead captured earlier in the SAME conversation and this booking resolve to the
+     * SAME {@code Customer} rather than two separate ones.
+     */
+    private void triggerAppointmentBookedJourneys(UUID organizationId, UUID agentId, UUID conversationId) {
+        try {
+            Conversation conversation = conversationRepository.findById(conversationId).orElse(null);
+            if (conversation == null) {
+                return;
+            }
+            ConversationChannel channel = conversation.getChannel();
+            Lead existingLead = leadRepository.findTopByOrganizationIdAndConversationIdOrderByCreatedAtDesc(organizationId, conversationId).orElse(null);
+
+            UUID customerId;
+            UUID leadId;
+            if (existingLead != null && existingLead.getCustomerId() != null) {
+                customerId = existingLead.getCustomerId();
+                leadId = existingLead.getId();
+            } else {
+                MemorySubjectRef subject = MemorySubjectRef.fromVisitorId(conversation.getVisitorId());
+                boolean verified = channel == ConversationChannel.WHATSAPP || channel == ConversationChannel.VOICE;
+                CustomerChannelIdentity identity =
+                        customerIdentityService.resolveOrCreateChannelIdentity(organizationId, channel, subject.subjectId(), verified);
+                customerId = identity.getCustomerId();
+                leadId = existingLead != null ? existingLead.getId() : null;
+            }
+
+            journeyTriggerService.onTrustedEvent(organizationId, agentId, JourneyTriggerType.APPOINTMENT_BOOKED, customerId, leadId, channel);
+        } catch (RuntimeException ex) {
+            log.warn("Failed to trigger journeys for booked appointment conversationId={}", conversationId, ex);
+        }
+    }
+
+    /**
+     * The one place an {@link Appointment#getStatus()} can change after booking -- a staff member
+     * confirming what actually happened (completed, or canceled/no-show). Reuses {@code
+     * AGENT_MANAGE} rather than introducing a new permission (see {@code LeadService#updateStatus}'s
+     * identical reasoning). Only {@link AppointmentStatus#COMPLETED}/{@link
+     * AppointmentStatus#CANCELLED} emit an outcome -- moving back to {@code BOOKED} (correcting a
+     * mistake) intentionally emits nothing, matching the "no fabricated events" rule.
+     */
+    public Appointment updateStatus(UUID organizationId, UUID appointmentId, Long userId, AppointmentStatus newStatus) {
+        OrganizationMember membership = organizationMembershipService.getActiveMembership(organizationId, userId);
+        organizationMembershipService.requirePermission(membership, PERMISSION_AGENT_MANAGE);
+        return transactionTemplate.execute(status -> {
+            Appointment appointment =
+                    appointmentRepository.findByIdAndOrganizationId(appointmentId, organizationId).orElseThrow(AppointmentNotFoundException::new);
+            AppointmentStatus previousStatus = appointment.getStatus();
+            appointment.setStatus(newStatus);
+            Appointment saved = appointmentRepository.save(appointment);
+            if (previousStatus != newStatus) {
+                if (newStatus == AppointmentStatus.COMPLETED) {
+                    outcomeEventService.record(
+                            organizationId, saved.getAgentId(), saved.getConversationId(), OutcomeType.APPOINTMENT_COMPLETED, OutcomeStatus.SUCCESS,
+                            OutcomeSourceType.APPOINTMENT, saved.getId(), null);
+                } else if (newStatus == AppointmentStatus.CANCELLED) {
+                    outcomeEventService.record(
+                            organizationId, saved.getAgentId(), saved.getConversationId(), OutcomeType.APPOINTMENT_CANCELED, OutcomeStatus.CANCELED,
+                            OutcomeSourceType.APPOINTMENT, saved.getId(), null);
+                }
+            }
+            return saved;
+        });
+    }
+
+    public List<Appointment> listAppointments(UUID organizationId, UUID agentId, Long userId) {
+        organizationMembershipService.getActiveMembership(organizationId, userId);
+        return agentId != null
+                ? appointmentRepository.findByOrganizationIdAndAgentIdOrderByCreatedAtDesc(organizationId, agentId)
+                : appointmentRepository.findByOrganizationIdOrderByCreatedAtDesc(organizationId);
     }
 
     private ZoneId resolveZone(String timezone) {

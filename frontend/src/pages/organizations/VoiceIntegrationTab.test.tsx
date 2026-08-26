@@ -58,6 +58,9 @@ const AGENTS: AgentResponse[] = [
     status: 'ACTIVE',
     createdAt: '2026-01-01T00:00:00',
     updatedAt: '2026-01-01T00:00:00',
+    modelRoutingMode: 'FIXED',
+    preferredModelTier: null,
+    maxModelTier: null,
   },
 ]
 const CONFIG: AgentVoiceConfigResponse = {

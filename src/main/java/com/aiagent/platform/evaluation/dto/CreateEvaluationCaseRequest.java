@@ -1,5 +1,6 @@
 package com.aiagent.platform.evaluation.dto;
 
+import com.aiagent.platform.router.ModelTier;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
@@ -13,5 +14,6 @@ public record CreateEvaluationCaseRequest(
         Long maxLatencyMs,
         Integer maxTotalTokens,
         BigDecimal maxEstimatedCostUsd,
-        boolean requireApproval) {
+        boolean requireApproval,
+        ModelTier expectedModelTier) {
 }

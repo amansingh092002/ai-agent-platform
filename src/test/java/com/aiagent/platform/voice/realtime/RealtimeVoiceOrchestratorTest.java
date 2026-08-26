@@ -91,7 +91,8 @@ class RealtimeVoiceOrchestratorTest {
 
         orchestrator = new RealtimeVoiceOrchestrator(
                 sttProvider, ttsProvider, voiceChatService, realtimeAgentTurn, voiceSessionService, agentVoiceConfigRepository,
-                approvalRequestRepository, conversationMessageRepository, telephonyProvider, mock(TraceRecorder.class), false);
+                approvalRequestRepository, conversationMessageRepository, telephonyProvider, mock(TraceRecorder.class),
+                com.aiagent.platform.guardrail.GuardrailTestSupport.noopEngine(), false);
     }
 
     private RealtimeSessionContext newContext() {

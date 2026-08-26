@@ -64,7 +64,7 @@ class TraceRecorderFailureToleranceTest {
 
     @Test
     void recordRuntimeStepsNeverThrowsWhenPersistenceFails() {
-        List<TraceStepRecord> steps = List.of(TraceStepRecord.llmCall(true, 10, null, "claude-sonnet-5", 10, 5, null));
+        List<TraceStepRecord> steps = List.of(TraceStepRecord.llmCall(true, 10, null, "claude-sonnet-5", 10, 5, null, null, null));
         assertThatCode(() -> recorder.recordRuntimeSteps(UUID.randomUUID(), steps)).doesNotThrowAnyException();
     }
 
@@ -78,7 +78,7 @@ class TraceRecorderFailureToleranceTest {
     void everyMethodIsANoOpWhenTraceIdIsNull() {
         assertThatCode(() -> {
             recorder.recordStep(null, TraceStepType.REQUEST, "x", true, 0, null, null, null);
-            recorder.recordRuntimeSteps(null, List.of(TraceStepRecord.llmCall(true, 1, null, "m", 1, 1, null)));
+            recorder.recordRuntimeSteps(null, List.of(TraceStepRecord.llmCall(true, 1, null, "m", 1, 1, null, null, null)));
             recorder.finalizeTrace(null, AgentTraceStatus.COMPLETED, null, null);
         }).doesNotThrowAnyException();
     }

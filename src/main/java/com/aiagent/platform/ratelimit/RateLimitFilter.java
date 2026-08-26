@@ -38,6 +38,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
     private static final String WIDGET_CHAT_PATTERN = "/api/public/widgets/*/chat";
     private static final String WHATSAPP_WEBHOOK_PATTERN = "/api/public/whatsapp/webhook";
     private static final String VOICE_WEBHOOK_PATTERN = "/api/public/voice/*";
+    private static final String INSTAGRAM_WEBHOOK_PATTERN = "/api/public/instagram/webhook";
 
     private final RateLimiter rateLimiter;
     private final RateLimitProperties properties;
@@ -111,6 +112,10 @@ public class RateLimitFilter extends OncePerRequestFilter {
             // Same reasoning as whatsapp-webhook -- keyed per client IP only (Twilio's own IPs),
             // covers every /api/public/voice/* endpoint (incoming/gather/status/outbound-connected).
             return toRule("voice-webhook", properties.getVoiceWebhook(), false);
+        }
+        if (INSTAGRAM_WEBHOOK_PATTERN.equals(path)) {
+            // Same reasoning as whatsapp-webhook -- keyed per client IP only (Meta's own IPs).
+            return toRule("instagram-webhook", properties.getInstagramWebhook(), false);
         }
         return null;
     }

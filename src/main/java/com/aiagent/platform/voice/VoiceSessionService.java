@@ -1,5 +1,10 @@
 package com.aiagent.platform.voice;
 
+import com.aiagent.platform.analytics.OutcomeEventService;
+import com.aiagent.platform.analytics.OutcomeSourceType;
+import com.aiagent.platform.analytics.OutcomeStatus;
+import com.aiagent.platform.analytics.OutcomeType;
+import com.aiagent.platform.conversation.ConversationChannel;
 import com.aiagent.platform.conversation.ConversationMessageRepository;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
@@ -35,6 +40,7 @@ public class VoiceSessionService {
     private final ConversationMessageRepository conversationMessageRepository;
     private final AgentVoiceConfigRepository agentVoiceConfigRepository;
     private final VoiceCallSummaryService voiceCallSummaryService;
+    private final OutcomeEventService outcomeEventService;
     private final TransactionTemplate transactionTemplate;
 
     public VoiceSessionService(
@@ -43,12 +49,14 @@ public class VoiceSessionService {
             ConversationMessageRepository conversationMessageRepository,
             AgentVoiceConfigRepository agentVoiceConfigRepository,
             VoiceCallSummaryService voiceCallSummaryService,
+            OutcomeEventService outcomeEventService,
             PlatformTransactionManager transactionManager) {
         this.voiceSessionRepository = voiceSessionRepository;
         this.voiceUsageRecordRepository = voiceUsageRecordRepository;
         this.conversationMessageRepository = conversationMessageRepository;
         this.agentVoiceConfigRepository = agentVoiceConfigRepository;
         this.voiceCallSummaryService = voiceCallSummaryService;
+        this.outcomeEventService = outcomeEventService;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
@@ -230,6 +238,12 @@ public class VoiceSessionService {
         usage.setProvider(session.getProvider());
         usage.setStatus(session.getStatus());
         voiceUsageRecordRepository.save(usage);
+
+        if (session.getStatus() == VoiceSessionStatus.COMPLETED) {
+            outcomeEventService.record(
+                    session.getOrganizationId(), session.getAgentId(), session.getConversationId(), ConversationChannel.VOICE,
+                    OutcomeType.CALL_COMPLETED, OutcomeStatus.SUCCESS, OutcomeSourceType.VOICE_SESSION, session.getId(), null);
+        }
 
         if (!session.isTranscriptStored() && session.getConversationId() != null) {
             conversationMessageRepository.findByConversationIdOrderBySequenceNumberAsc(session.getConversationId())

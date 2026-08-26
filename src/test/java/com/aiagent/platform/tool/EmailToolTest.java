@@ -31,7 +31,7 @@ class EmailToolTest {
     }
 
     private SendEmailTool tool(EmailProvider emailProvider) {
-        return new SendEmailTool(emailProvider, objectMapper, 200, 5000);
+        return new SendEmailTool(emailProvider, objectMapper, mock(com.aiagent.platform.analytics.OutcomeEventService.class), 200, 5000);
     }
 
     @Test
@@ -96,7 +96,7 @@ class EmailToolTest {
 
     @Test
     void anOversizedSubjectIsRejected() {
-        SendEmailTool tool = new SendEmailTool(mock(EmailProvider.class), objectMapper, 10, 5000);
+        SendEmailTool tool = new SendEmailTool(mock(EmailProvider.class), objectMapper, mock(com.aiagent.platform.analytics.OutcomeEventService.class), 10, 5000);
         var arguments = objectMapper.readTree("{\"recipient\":\"jane@example.com\",\"subject\":\"This subject is far too long\",\"body\":\"Body\"}");
 
         ToolExecutionOutcome outcome = tool.execute(arguments, trustedContext());
@@ -107,7 +107,7 @@ class EmailToolTest {
 
     @Test
     void anOversizedBodyIsRejected() {
-        SendEmailTool tool = new SendEmailTool(mock(EmailProvider.class), objectMapper, 200, 10);
+        SendEmailTool tool = new SendEmailTool(mock(EmailProvider.class), objectMapper, mock(com.aiagent.platform.analytics.OutcomeEventService.class), 200, 10);
         var arguments = objectMapper.readTree("{\"recipient\":\"jane@example.com\",\"subject\":\"Hi\",\"body\":\"This body is far too long for the cap\"}");
 
         ToolExecutionOutcome outcome = tool.execute(arguments, trustedContext());

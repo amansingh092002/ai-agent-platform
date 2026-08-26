@@ -16,5 +16,9 @@ public record AgentResponse(
         Integer maxTokens,
         String status,
         LocalDateTime createdAt,
-        LocalDateTime updatedAt) {
+        LocalDateTime updatedAt,
+        /** Phase N: {@code "FIXED"} (the default -- every agent that predates this phase) or {@code "AUTO"} -- see {@code ModelRoutingController} for reading/updating it. */
+        String modelRoutingMode,
+        String preferredModelTier,
+        String maxModelTier) {
 }

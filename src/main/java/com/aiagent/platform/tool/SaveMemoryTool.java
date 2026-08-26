@@ -1,5 +1,8 @@
 package com.aiagent.platform.tool;
 
+import com.aiagent.platform.guardrail.GuardrailContext;
+import com.aiagent.platform.guardrail.GuardrailEngine;
+import com.aiagent.platform.guardrail.PolicyDecision;
 import com.aiagent.platform.llm.ToolDefinition;
 import com.aiagent.platform.memory.MemorySubjectRef;
 import com.aiagent.platform.memory.MemoryService;
@@ -39,10 +42,12 @@ public class SaveMemoryTool implements Tool {
     private static final String NAME = "save_memory";
 
     private final MemoryService memoryService;
+    private final GuardrailEngine guardrailEngine;
     private final ObjectMapper objectMapper;
 
-    public SaveMemoryTool(MemoryService memoryService, ObjectMapper objectMapper) {
+    public SaveMemoryTool(MemoryService memoryService, GuardrailEngine guardrailEngine, ObjectMapper objectMapper) {
         this.memoryService = memoryService;
+        this.guardrailEngine = guardrailEngine;
         this.objectMapper = objectMapper;
     }
 
@@ -86,6 +91,15 @@ public class SaveMemoryTool implements Tool {
             memoryType = MemoryType.valueOf(memoryTypeText.trim().toUpperCase());
         } catch (IllegalArgumentException ex) {
             return ToolExecutionOutcome.failure("memoryType must be one of: " + memoryTypeNames());
+        }
+
+        PolicyDecision guardrailDecision = guardrailEngine.evaluateMemoryWrite(
+                GuardrailContext.forInput(context.organizationId(), context.agentId(), null, context.conversationId(), context.dryRun(), null), value);
+        if (!guardrailDecision.isAllow()) {
+            // Memory is trusted only as contextual data, never security context (see the phase's
+            // own memory-guardrail rules) -- a value that looks like a secret/credential is never
+            // durably remembered, regardless of how the model or customer phrased the request.
+            return ToolExecutionOutcome.failure("This information can't be saved to memory.");
         }
 
         try {

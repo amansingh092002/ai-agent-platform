@@ -23,6 +23,7 @@ public class RateLimitProperties {
     private Limit publicChat = new Limit(30, 60);
     private Limit whatsappWebhook = new Limit(120, 60);
     private Limit voiceWebhook = new Limit(300, 60);
+    private Limit instagramWebhook = new Limit(120, 60);
 
     public boolean isEnabled() {
         return enabled;
@@ -74,6 +75,14 @@ public class RateLimitProperties {
 
     public Limit getVoiceWebhook() {
         return voiceWebhook;
+    }
+
+    public Limit getInstagramWebhook() {
+        return instagramWebhook;
+    }
+
+    public void setInstagramWebhook(Limit instagramWebhook) {
+        this.instagramWebhook = instagramWebhook;
     }
 
     public void setVoiceWebhook(Limit voiceWebhook) {

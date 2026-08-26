@@ -19,7 +19,9 @@ import org.junit.jupiter.api.Test;
 class VoicePlanUsageServiceTest {
 
     private PlanLimits limitsWithVoiceMinutes(long maxVoiceMinutesPerMonth) {
-        return new PlanLimits(1000, 500_000, 500_000, 10, 10, 100, 20, true, true, true, true, true, true, true, maxVoiceMinutesPerMonth);
+        return new PlanLimits(
+                1000, 500_000, 500_000, 10, 10, 100, 20, true, true, true, true, true, true, true, maxVoiceMinutesPerMonth, true, true,
+                java.util.EnumSet.allOf(com.aiagent.platform.router.ModelTier.class));
     }
 
     @Test

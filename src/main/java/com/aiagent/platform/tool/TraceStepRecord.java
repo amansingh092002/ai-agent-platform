@@ -27,7 +27,9 @@ public record TraceStepRecord(
         Integer outputTokens,
         String inputSummary,
         String outputSummary,
-        String errorMessage) {
+        String errorMessage,
+        String modelTier,
+        String routeReason) {
 
     public enum StepType {
         REQUEST,
@@ -37,16 +39,27 @@ public record TraceStepRecord(
         TOOL_CALL,
         APPROVAL,
         FINAL_RESPONSE,
-        ERROR
+        ERROR,
+        /** Phase M: a {@code GuardrailEngine} decision worth surfacing in the trace -- see {@link #guardrail}. */
+        GUARDRAIL
     }
 
+    /** {@code name} is the guardrail's reason code (e.g. {@code "blocked_email_domain"}) -- never raw policy configuration or secret content. */
+    public static TraceStepRecord guardrail(String reasonCode, boolean allowed, String outputSummary) {
+        return new TraceStepRecord(StepType.GUARDRAIL, reasonCode, allowed, 0, null, null, null, null, null, outputSummary, null, null, null);
+    }
+
+    /** {@code modelTier}/{@code routeReason} are Phase N's {@code ModelRouter} metadata for this round -- see {@code ModelRouteDecision}'s Javadoc; both {@code null} enriches nothing (a pre-Phase-N-shaped LLM_CALL step). */
     public static TraceStepRecord llmCall(
-            boolean success, long durationMs, LlmProviderType provider, String model, int inputTokens, int outputTokens, String errorMessage) {
-        return new TraceStepRecord(StepType.LLM_CALL, "llm_completion", success, durationMs, provider, model, inputTokens, outputTokens, null, null, errorMessage);
+            boolean success, long durationMs, LlmProviderType provider, String model, int inputTokens, int outputTokens, String errorMessage,
+            String modelTier, String routeReason) {
+        return new TraceStepRecord(
+                StepType.LLM_CALL, "llm_completion", success, durationMs, provider, model, inputTokens, outputTokens, null, null, errorMessage,
+                modelTier, routeReason);
     }
 
     public static TraceStepRecord toolCall(
             String toolName, boolean success, long durationMs, String inputSummary, String outputSummary, String errorMessage) {
-        return new TraceStepRecord(StepType.TOOL_CALL, toolName, success, durationMs, null, null, null, null, inputSummary, outputSummary, errorMessage);
+        return new TraceStepRecord(StepType.TOOL_CALL, toolName, success, durationMs, null, null, null, null, inputSummary, outputSummary, errorMessage, null, null);
     }
 }

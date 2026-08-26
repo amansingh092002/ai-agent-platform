@@ -2,13 +2,18 @@ import { NavLink, useParams } from 'react-router-dom'
 import { useOrganizations } from '../../context/OrganizationsContext'
 import {
   AgentIcon,
+  AnalyticsIcon,
   ApprovalIcon,
   ConversationIcon,
+  CustomerIcon,
+  EvaluationIcon,
+  JourneyIcon,
   KnowledgeBaseIcon,
   OrganizationIcon,
   OverviewIcon,
   PhoneIcon,
   SettingsIcon,
+  TraceIcon,
   UsageIcon,
 } from '../ui/icons'
 import styles from './Sidebar.module.css'
@@ -30,7 +35,12 @@ export function Sidebar({ isOpen, onNavigate }: SidebarProps) {
         { to: `/organizations/${activeOrgId}/knowledge-bases`, label: 'Knowledge Bases', icon: KnowledgeBaseIcon },
         { to: `/organizations/${activeOrgId}/conversations`, label: 'Conversations', icon: ConversationIcon },
         { to: `/organizations/${activeOrgId}/calls`, label: 'Calls', icon: PhoneIcon },
+        { to: `/organizations/${activeOrgId}/customers`, label: 'Customers', icon: CustomerIcon },
+        { to: `/organizations/${activeOrgId}/journeys`, label: 'Journeys', icon: JourneyIcon },
         { to: `/organizations/${activeOrgId}/approvals`, label: 'Approvals', icon: ApprovalIcon },
+        { to: `/organizations/${activeOrgId}/analytics`, label: 'Analytics', icon: AnalyticsIcon },
+        { to: `/organizations/${activeOrgId}/traces`, label: 'Traces', icon: TraceIcon },
+        { to: `/organizations/${activeOrgId}/evaluations`, label: 'Evaluations', icon: EvaluationIcon },
         { to: `/organizations/${activeOrgId}/usage`, label: 'Usage', icon: UsageIcon },
         { to: `/organizations/${activeOrgId}/settings`, label: 'Settings', icon: SettingsIcon },
       ]

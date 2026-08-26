@@ -98,9 +98,10 @@ class AgentRuntimeTest {
     }
 
     private AgentRuntime runtime(int maxIterations, int maxToolCalls) {
-        ToolCallResolver toolCallResolver =
-                new ToolCallResolver(toolRegistry, toolExecutor, toolPolicyEngine, agentToolRepository, maxToolCalls, maxIterations);
-        return new AgentRuntime(llmUsageGuard, toolCallResolver);
+        ToolCallResolver toolCallResolver = new ToolCallResolver(
+                toolRegistry, toolExecutor, toolPolicyEngine, agentToolRepository,
+                com.aiagent.platform.guardrail.GuardrailTestSupport.noopEngine(), maxToolCalls, maxIterations);
+        return new AgentRuntime(llmUsageGuard, toolCallResolver, com.aiagent.platform.router.ModelRouterTestSupport.fixedModeOnlyRouter());
     }
 
     private void agentHasToolEnabled(String toolName) {
@@ -139,14 +140,14 @@ class AgentRuntimeTest {
 
     @Test
     void agentWithNoEnabledToolsGetsNoneOfferedAndReturnsTheFirstTextResponse() {
-        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList())).thenReturn(textResponse("Hello!"));
+        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList(), any())).thenReturn(textResponse("Hello!"));
 
         AgentRuntimeResult result = runtime(5, 5).execute(agent, conversation, List.of(), null, null);
 
         assertThat(result.isPendingApproval()).isFalse();
         assertThat(result.response().text()).isEqualTo("Hello!");
         ArgumentCaptor<List<ToolDefinition>> toolsCaptor = ArgumentCaptor.forClass(List.class);
-        verify(llmUsageGuard).executeCompletion(eq(agent.getOrganizationId()), eq(agent.getId()), anyList(), any(), any(), toolsCaptor.capture());
+        verify(llmUsageGuard).executeCompletion(eq(agent.getOrganizationId()), eq(agent.getId()), anyList(), any(), any(), toolsCaptor.capture(), any());
         assertThat(toolsCaptor.getValue()).isEmpty();
         verify(toolExecutor, never()).execute(any(), any());
     }
@@ -154,24 +155,24 @@ class AgentRuntimeTest {
     @Test
     void agentIsOfferedOnlyItsOwnEnabledTools() {
         agentHasToolEnabled("search_knowledge_base");
-        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList())).thenReturn(textResponse("Hello!"));
+        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList(), any())).thenReturn(textResponse("Hello!"));
 
         runtime(5, 5).execute(agent, conversation, List.of(), null, null);
 
         ArgumentCaptor<List<ToolDefinition>> toolsCaptor = ArgumentCaptor.forClass(List.class);
-        verify(llmUsageGuard).executeCompletion(any(), any(), anyList(), any(), any(), toolsCaptor.capture());
+        verify(llmUsageGuard).executeCompletion(any(), any(), anyList(), any(), any(), toolsCaptor.capture(), any());
         assertThat(toolsCaptor.getValue()).extracting(ToolDefinition::name).containsExactly("search_knowledge_base");
     }
 
     @Test
     void aToolEnabledButNoLongerRegisteredIsSilentlyExcludedRatherThanOfferedBroken() {
         agentHasToolEnabled("some_removed_tool");
-        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList())).thenReturn(textResponse("Hello!"));
+        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList(), any())).thenReturn(textResponse("Hello!"));
 
         runtime(5, 5).execute(agent, conversation, List.of(), null, null);
 
         ArgumentCaptor<List<ToolDefinition>> toolsCaptor = ArgumentCaptor.forClass(List.class);
-        verify(llmUsageGuard).executeCompletion(any(), any(), anyList(), any(), any(), toolsCaptor.capture());
+        verify(llmUsageGuard).executeCompletion(any(), any(), anyList(), any(), any(), toolsCaptor.capture(), any());
         assertThat(toolsCaptor.getValue()).isEmpty();
     }
 
@@ -180,7 +181,7 @@ class AgentRuntimeTest {
         // No agentHasToolEnabled(...) call -- "search_knowledge_base" is registered in toolRegistry
         // but never enabled for this agent, unlike an unregistered name (ToolExecutor's own concern).
         ToolCall call = new ToolCall("call-1", "search_knowledge_base", "{\"query\":\"x\"}");
-        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList()))
+        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList(), any()))
                 .thenReturn(toolCallResponse(call))
                 .thenReturn(textResponse("I can't do that."));
 
@@ -193,7 +194,7 @@ class AgentRuntimeTest {
     @Test
     void aToolCallForARegisteredButNotEnabledToolIsRejectedWithoutRequiringApproval() {
         ToolCall call = new ToolCall("call-1", "book_appointment", "{\"x\":\"y\"}");
-        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList()))
+        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList(), any()))
                 .thenReturn(toolCallResponse(call))
                 .thenReturn(textResponse("I can't do that."));
 
@@ -207,7 +208,7 @@ class AgentRuntimeTest {
     void oneToolCallIsExecutedThenTheLoopContinuesToAFinalAnswer() {
         agentHasToolEnabled("search_knowledge_base");
         ToolCall call = new ToolCall("call-1", "search_knowledge_base", "{\"query\":\"refunds\"}");
-        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList()))
+        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList(), any()))
                 .thenReturn(toolCallResponse(call))
                 .thenReturn(textResponse("Refunds are allowed within 30 days."));
         when(toolExecutor.execute(eq(call), any())).thenReturn(ToolResult.success("call-1", "search_knowledge_base", "{\"results\":[]}"));
@@ -216,14 +217,14 @@ class AgentRuntimeTest {
 
         assertThat(result.response().text()).isEqualTo("Refunds are allowed within 30 days.");
         verify(toolExecutor, times(1)).execute(eq(call), any());
-        verify(llmUsageGuard, times(2)).executeCompletion(any(), any(), anyList(), any(), any(), anyList());
+        verify(llmUsageGuard, times(2)).executeCompletion(any(), any(), anyList(), any(), any(), anyList(), any());
     }
 
     @Test
     void theSecondLlmCallIncludesTheAssistantToolCallAndItsResultInTheMessageHistory() {
         agentHasToolEnabled("search_knowledge_base");
         ToolCall call = new ToolCall("call-1", "search_knowledge_base", "{\"query\":\"refunds\"}");
-        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList()))
+        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList(), any()))
                 .thenReturn(toolCallResponse(call))
                 .thenReturn(textResponse("Final answer."));
         when(toolExecutor.execute(eq(call), any())).thenReturn(ToolResult.success("call-1", "search_knowledge_base", "{\"results\":[]}"));
@@ -231,7 +232,7 @@ class AgentRuntimeTest {
         runtime(5, 5).execute(agent, conversation, List.of(new LlmMessage(LlmMessageRole.USER, "What is your refund policy?")), null, null);
 
         ArgumentCaptor<List<LlmMessage>> messagesCaptor = ArgumentCaptor.forClass(List.class);
-        verify(llmUsageGuard, times(2)).executeCompletion(any(), any(), messagesCaptor.capture(), any(), any(), anyList());
+        verify(llmUsageGuard, times(2)).executeCompletion(any(), any(), messagesCaptor.capture(), any(), any(), anyList(), any());
         List<LlmMessage> secondCallMessages = messagesCaptor.getAllValues().get(1);
 
         assertThat(secondCallMessages).hasSize(3); // original user message + assistant tool-call turn + tool-result turn
@@ -246,7 +247,7 @@ class AgentRuntimeTest {
         agentHasToolEnabled("search_knowledge_base");
         ToolCall first = new ToolCall("call-1", "search_knowledge_base", "{\"query\":\"a\"}");
         ToolCall second = new ToolCall("call-2", "search_knowledge_base", "{\"query\":\"b\"}");
-        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList()))
+        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList(), any()))
                 .thenReturn(toolCallResponse(first, second))
                 .thenReturn(textResponse("Done."));
         when(toolExecutor.execute(any(), any())).thenReturn(ToolResult.success("x", "search_knowledge_base", "{}"));
@@ -262,7 +263,7 @@ class AgentRuntimeTest {
     void toolFailureFollowedByAFinalResponseStillReturnsCleanly() {
         agentHasToolEnabled("search_knowledge_base");
         ToolCall call = new ToolCall("call-1", "search_knowledge_base", "{\"query\":\"x\"}");
-        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList()))
+        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList(), any()))
                 .thenReturn(toolCallResponse(call))
                 .thenReturn(textResponse("I couldn't find anything, but here's what I know..."));
         when(toolExecutor.execute(eq(call), any())).thenReturn(ToolResult.failure("call-1", "search_knowledge_base", "Knowledge search failed"));
@@ -276,12 +277,12 @@ class AgentRuntimeTest {
     void maximumLoopIterationsThrowsWhenTheModelNeverStopsRequestingTools() {
         agentHasToolEnabled("search_knowledge_base");
         ToolCall call = new ToolCall("call-1", "search_knowledge_base", "{\"query\":\"x\"}");
-        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList())).thenReturn(toolCallResponse(call));
+        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList(), any())).thenReturn(toolCallResponse(call));
         when(toolExecutor.execute(any(), any())).thenReturn(ToolResult.success("call-1", "search_knowledge_base", "{}"));
 
         assertThatThrownBy(() -> runtime(3, 10).execute(agent, conversation, List.of(), null, null))
                 .isInstanceOf(AgentToolLoopLimitExceededException.class);
-        verify(llmUsageGuard, times(3)).executeCompletion(any(), any(), anyList(), any(), any(), anyList());
+        verify(llmUsageGuard, times(3)).executeCompletion(any(), any(), anyList(), any(), any(), anyList(), any());
     }
 
     @Test
@@ -289,7 +290,7 @@ class AgentRuntimeTest {
         agentHasToolEnabled("search_knowledge_base");
         ToolCall first = new ToolCall("call-1", "search_knowledge_base", "{\"query\":\"a\"}");
         ToolCall second = new ToolCall("call-2", "search_knowledge_base", "{\"query\":\"b\"}");
-        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList()))
+        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList(), any()))
                 .thenReturn(toolCallResponse(first, second))
                 .thenReturn(textResponse("Done despite the limit."));
         when(toolExecutor.execute(eq(first), any())).thenReturn(ToolResult.success("call-1", "search_knowledge_base", "{}"));
@@ -305,7 +306,7 @@ class AgentRuntimeTest {
     void onceTheToolCallBudgetIsExhaustedNoFurtherToolsAreOfferedToTheModel() {
         agentHasToolEnabled("search_knowledge_base");
         ToolCall call = new ToolCall("call-1", "search_knowledge_base", "{\"query\":\"a\"}");
-        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList()))
+        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList(), any()))
                 .thenReturn(toolCallResponse(call))
                 .thenReturn(textResponse("Final."));
         when(toolExecutor.execute(eq(call), any())).thenReturn(ToolResult.success("call-1", "search_knowledge_base", "{}"));
@@ -313,7 +314,7 @@ class AgentRuntimeTest {
         runtime(5, 1).execute(agent, conversation, List.of(), null, null);
 
         ArgumentCaptor<List<ToolDefinition>> toolsCaptor = ArgumentCaptor.forClass(List.class);
-        verify(llmUsageGuard, times(2)).executeCompletion(any(), any(), anyList(), any(), any(), toolsCaptor.capture());
+        verify(llmUsageGuard, times(2)).executeCompletion(any(), any(), anyList(), any(), any(), toolsCaptor.capture(), any());
         assertThat(toolsCaptor.getAllValues().get(0)).isNotEmpty();
         assertThat(toolsCaptor.getAllValues().get(1)).isEmpty();
     }
@@ -324,7 +325,7 @@ class AgentRuntimeTest {
     void aHighRiskToolWithDefaultPolicyPausesAndReturnsAPendingApprovalWithoutEverInvokingTheExecutor() {
         agentHasToolEnabled("book_appointment");
         ToolCall call = new ToolCall("call-1", "book_appointment", "{\"startTime\":\"2027-01-01T10:00:00Z\"}");
-        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList())).thenReturn(toolCallResponse(call));
+        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList(), any())).thenReturn(toolCallResponse(call));
 
         AgentRuntimeResult result = runtime(5, 5).execute(agent, conversation, List.of(), null, null);
 
@@ -345,7 +346,7 @@ class AgentRuntimeTest {
         agentHasToolEnabled("search_knowledge_base");
         agentHasToolPolicy("search_knowledge_base", ToolExecutionPolicy.REQUIRE_APPROVAL);
         ToolCall call = new ToolCall("call-1", "search_knowledge_base", "{\"query\":\"x\"}");
-        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList())).thenReturn(toolCallResponse(call));
+        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList(), any())).thenReturn(toolCallResponse(call));
 
         AgentRuntimeResult result = runtime(5, 5).execute(agent, conversation, List.of(), null, null);
 
@@ -358,7 +359,7 @@ class AgentRuntimeTest {
         agentHasToolEnabled("book_appointment");
         agentHasToolPolicy("book_appointment", ToolExecutionPolicy.DENY);
         ToolCall call = new ToolCall("call-1", "book_appointment", "{\"x\":\"y\"}");
-        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList()))
+        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList(), any()))
                 .thenReturn(toolCallResponse(call))
                 .thenReturn(textResponse("I'm not able to do that."));
 
@@ -374,7 +375,7 @@ class AgentRuntimeTest {
         agentHasToolEnabled("book_appointment");
         agentHasToolPolicy("book_appointment", ToolExecutionPolicy.AUTO_EXECUTE);
         ToolCall call = new ToolCall("call-1", "book_appointment", "{\"x\":\"y\"}");
-        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList()))
+        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList(), any()))
                 .thenReturn(toolCallResponse(call))
                 .thenReturn(textResponse("Booked."));
         when(toolExecutor.execute(eq(call), any())).thenReturn(ToolResult.success("call-1", "book_appointment", "{}"));
@@ -391,7 +392,7 @@ class AgentRuntimeTest {
         agentHasToolsEnabled("search_knowledge_base", "book_appointment");
         ToolCall first = new ToolCall("call-1", "search_knowledge_base", "{\"query\":\"a\"}");
         ToolCall second = new ToolCall("call-2", "book_appointment", "{\"x\":\"y\"}");
-        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList())).thenReturn(toolCallResponse(first, second));
+        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList(), any())).thenReturn(toolCallResponse(first, second));
         when(toolExecutor.execute(eq(first), any())).thenReturn(ToolResult.success("call-1", "search_knowledge_base", "{}"));
 
         AgentRuntimeResult result = runtime(5, 5).execute(agent, conversation, List.of(), null, null);
@@ -410,7 +411,7 @@ class AgentRuntimeTest {
         agentHasToolsEnabled("book_appointment", "search_knowledge_base");
         ToolCall first = new ToolCall("call-1", "book_appointment", "{\"x\":\"y\"}");
         ToolCall second = new ToolCall("call-2", "search_knowledge_base", "{\"query\":\"a\"}");
-        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList())).thenReturn(toolCallResponse(first, second));
+        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList(), any())).thenReturn(toolCallResponse(first, second));
 
         AgentRuntimeResult result = runtime(5, 5).execute(agent, conversation, List.of(), null, null);
 
@@ -425,7 +426,7 @@ class AgentRuntimeTest {
     @Test
     void resumingWithAnApprovedResultContinuesTheLoopToAFinalAnswer() {
         ToolResult approvedResult = ToolResult.success("call-1", "book_appointment", "{\"appointmentId\":\"abc\"}");
-        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList())).thenReturn(textResponse("Your appointment is booked."));
+        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList(), any())).thenReturn(textResponse("Your appointment is booked."));
 
         AgentRuntimeResult result = runtime(5, 5).resume(
                 agent, conversation, new java.util.ArrayList<>(List.of(new LlmMessage(LlmMessageRole.USER, "book me"))),
@@ -434,7 +435,7 @@ class AgentRuntimeTest {
         assertThat(result.isPendingApproval()).isFalse();
         assertThat(result.response().text()).isEqualTo("Your appointment is booked.");
         ArgumentCaptor<List<LlmMessage>> messagesCaptor = ArgumentCaptor.forClass(List.class);
-        verify(llmUsageGuard).executeCompletion(any(), any(), messagesCaptor.capture(), any(), any(), anyList());
+        verify(llmUsageGuard).executeCompletion(any(), any(), messagesCaptor.capture(), any(), any(), anyList(), any());
         assertThat(messagesCaptor.getValue()).hasSize(2); // original user message + the resolved tool-result turn
         assertThat(messagesCaptor.getValue().get(1).toolResult()).isEqualTo(approvedResult);
     }
@@ -442,7 +443,7 @@ class AgentRuntimeTest {
     @Test
     void resumingWithARejectedResultStillLetsTheModelProduceAFinalAnswer() {
         ToolResult rejectedResult = ToolResult.failure("call-1", "book_appointment", "This action was not approved.");
-        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList()))
+        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList(), any()))
                 .thenReturn(textResponse("Sorry, I wasn't able to book that for you."));
 
         AgentRuntimeResult result = runtime(5, 5).resume(
@@ -457,7 +458,7 @@ class AgentRuntimeTest {
         ToolResult approvedResult = ToolResult.success("call-1", "book_appointment", "{}");
         ToolCall remaining = new ToolCall("call-2", "search_knowledge_base", "{\"query\":\"a\"}");
         when(toolExecutor.execute(eq(remaining), any())).thenReturn(ToolResult.success("call-2", "search_knowledge_base", "{}"));
-        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList())).thenReturn(textResponse("Done."));
+        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList(), any())).thenReturn(textResponse("Done."));
 
         AgentRuntimeResult result = runtime(5, 5).resume(
                 agent, conversation, new java.util.ArrayList<>(), null, null, approvedResult, List.of(remaining), 0, 0);
@@ -478,7 +479,7 @@ class AgentRuntimeTest {
         assertThat(result.isPendingApproval()).isTrue();
         assertThat(result.pendingApproval().toolCall()).isEqualTo(remaining);
         verify(toolExecutor, never()).execute(any(), any());
-        verify(llmUsageGuard, never()).executeCompletion(any(), any(), anyList(), any(), any(), anyList());
+        verify(llmUsageGuard, never()).executeCompletion(any(), any(), anyList(), any(), any(), anyList(), any());
     }
 
     @Test
@@ -487,12 +488,12 @@ class AgentRuntimeTest {
         // resume() must reflect that live state (via agentToolRepository), never a stale snapshot.
         agentHasToolEnabled("search_knowledge_base");
         ToolResult approvedResult = ToolResult.success("call-1", "book_appointment", "{}");
-        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList())).thenReturn(textResponse("Done."));
+        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList(), any())).thenReturn(textResponse("Done."));
 
         runtime(5, 5).resume(agent, conversation, new java.util.ArrayList<>(), null, null, approvedResult, List.of(), 0, 0);
 
         ArgumentCaptor<List<ToolDefinition>> toolsCaptor = ArgumentCaptor.forClass(List.class);
-        verify(llmUsageGuard).executeCompletion(any(), any(), anyList(), any(), any(), toolsCaptor.capture());
+        verify(llmUsageGuard).executeCompletion(any(), any(), anyList(), any(), any(), toolsCaptor.capture(), any());
         assertThat(toolsCaptor.getValue()).extracting(ToolDefinition::name).containsExactly("search_knowledge_base");
     }
 }

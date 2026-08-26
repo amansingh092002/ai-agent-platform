@@ -1,5 +1,9 @@
 package com.aiagent.platform.tool;
 
+import com.aiagent.platform.analytics.OutcomeEventService;
+import com.aiagent.platform.analytics.OutcomeSourceType;
+import com.aiagent.platform.analytics.OutcomeStatus;
+import com.aiagent.platform.analytics.OutcomeType;
 import com.aiagent.platform.llm.ToolDefinition;
 import com.aiagent.platform.voice.PendingTransferRegistry;
 import java.util.List;
@@ -33,10 +37,12 @@ public class TransferToHumanTool implements Tool {
 
     private final PendingTransferRegistry pendingTransferRegistry;
     private final ObjectMapper objectMapper;
+    private final OutcomeEventService outcomeEventService;
 
-    public TransferToHumanTool(PendingTransferRegistry pendingTransferRegistry, ObjectMapper objectMapper) {
+    public TransferToHumanTool(PendingTransferRegistry pendingTransferRegistry, ObjectMapper objectMapper, OutcomeEventService outcomeEventService) {
         this.pendingTransferRegistry = pendingTransferRegistry;
         this.objectMapper = objectMapper;
+        this.outcomeEventService = outcomeEventService;
     }
 
     @Override
@@ -64,6 +70,14 @@ public class TransferToHumanTool implements Tool {
     public ToolExecutionOutcome execute(JsonNode arguments, ToolExecutionContext context) {
         String reason = arguments.path("reason").asString(null);
         pendingTransferRegistry.requestTransfer(context.conversationId(), reason);
+        // Never emitted during evaluation/replay (context.dryRun()) -- a dry-run turn is not a
+        // real customer interaction and must never inflate real business-outcome analytics (see
+        // OutcomeType's Javadoc and the phase's own "evaluation success != business outcome" rule).
+        if (!context.dryRun()) {
+            outcomeEventService.record(
+                    context.organizationId(), context.agentId(), context.conversationId(), OutcomeType.HUMAN_HANDOFF, OutcomeStatus.SUCCESS,
+                    OutcomeSourceType.CONVERSATION, context.conversationId(), null);
+        }
         return ToolExecutionOutcome.success(
                 objectMapper.writeValueAsString(Map.of("transferRequested", true)));
     }

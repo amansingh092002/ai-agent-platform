@@ -27,3 +27,16 @@ export function formatPercent(numerator: number, denominator: number): number {
   }
   return Math.min(100, Math.round((numerator / denominator) * 100))
 }
+
+/** `null` (unknown/not estimated) renders as "--", never a fabricated $0.00. */
+export function formatCurrency(value: string | number | null, currency = 'USD'): string {
+  if (value === null) {
+    return '--'
+  }
+  return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(Number(value))
+}
+
+/** A 0-1 fraction (e.g. `leadConversionRate`) rendered as a whole percentage; `null` renders as "--". */
+export function formatRate(value: number | null): string {
+  return value === null ? '--' : `${Math.round(value * 100)}%`
+}

@@ -76,6 +76,10 @@ public class Lead extends BaseAuditableEntity {
     @Column(name = "status", nullable = false, length = 30)
     private LeadStatus status;
 
+    /** Phase Q: the Customer 360 anchor this lead belongs to -- nullable because every lead captured before this phase has none, and because a customer identity may fail to resolve safely (never blocks lead capture itself, see {@code LeadService#captureLead}). */
+    @Column(name = "customer_id")
+    private UUID customerId;
+
     public UUID getId() {
         return id;
     }
@@ -158,5 +162,13 @@ public class Lead extends BaseAuditableEntity {
 
     public void setStatus(LeadStatus status) {
         this.status = status;
+    }
+
+    public UUID getCustomerId() {
+        return customerId;
+    }
+
+    public void setCustomerId(UUID customerId) {
+        this.customerId = customerId;
     }
 }

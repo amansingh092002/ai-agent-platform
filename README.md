@@ -786,6 +786,525 @@ No real-provider latency numbers are reported here — doing so without an actua
 - [ ] Call summary (`VOICE_CALL_SUMMARY_ENABLED`) decision made deliberately — off is the safe default.
 - [ ] Logs spot-checked for the absence of API keys/tokens/raw audio/full transcripts (see each provider section's own "no secrets in logs" notes).
 
+## Agent Evaluation + Trace/Replay Platform
+
+Observability and regression-testing for every agent run, built by OBSERVING the existing `AgentRuntime`/`ChatService`/`ApprovalService` pipeline — never a second execution engine, and never a change to any existing business behavior. One shared `AgentTrace`/`AgentTraceStep` model covers every channel (Website, WhatsApp, Voice, direct API); channel is metadata (`AgentTrace.channel`), never a separate table or class.
+
+### Trace architecture
+
+- `TraceRecorder` (the only class that writes `AgentTrace`/`AgentTraceStep` rows) is injected into exactly three places: `ChatService` (Website/WhatsApp/Voice-fallback — the single channel-neutral entry point), `ApprovalService` (links a paused trace to the approval that caused the pause, and appends/finalizes it once a human decision resumes the loop), and `RealtimeVoiceOrchestrator` (K3's separate streaming voice path, at turn granularity).
+- `AgentRuntime` itself never depends on tracing — it builds a plain, dependency-free `List<TraceStepRecord>` (one entry per LLM round-trip, one entry per resolved tool call) as a side effect of its existing loop, returned on the already-existing `AgentRuntimeResult`. `TraceRecorder` converts these into persisted rows; `AgentRuntime`/`ToolCallResolver` have zero knowledge that tracing exists.
+- **Never breaks the customer-facing response:** every `TraceRecorder` method wraps its own short transaction in a try/catch that logs and swallows any failure — a broken trace store degrades observability, never a customer's chat/voice/WhatsApp reply. See `TraceRecorderFailureToleranceTest`.
+- **Tenant isolation:** every trace/step read goes through `findByIdAndOrganizationId` (never plain `findById`) — a trace id alone is never sufficient authorization. See `TraceService`.
+- **Redaction:** `TraceRedactor` is the one shared utility applied to every step's `inputSummary`/`outputSummary`/`errorMessage` before persistence — covers `authorization`, `apiKey`/`api_key`, `token`, `password`, `secret`, `clientSecret`, `refreshToken`, `accessToken`, plus the pre-existing approval-system fragment set. Full tool arguments/results are never stored verbatim beyond a 1000-character, already-redacted summary.
+- **Cost:** `AgentTrace.estimatedCostUsd`/`costEstimated` are derived from the SAME `LlmPricingService` every other cost figure in this codebase uses, applied to `LLM_CALL` steps at finalize time — never a second accounting system. Today `UnknownLlmPricingService` always returns "unknown," so cost shows as `null`/`costEstimated=false` until real pricing data is added — never a fabricated number.
+- **Retention:** `app.trace.retention-days` (default 90, `<= 0` disables cleanup) — a daily `@Scheduled` job (`TraceRetentionService`) deletes `agent_traces` rows older than the cutoff; `agent_trace_steps` cascade via the DB foreign key. Postgres-only, no new infrastructure.
+- **Step types** (`TraceStepType`): `REQUEST`, `MEMORY_RETRIEVAL`, `RAG_RETRIEVAL`, `LLM_CALL`, `TOOL_CALL` (one row per call, carrying both the call and its result — never a separate `TOOL_RESULT` row), `APPROVAL`, `FINAL_RESPONSE`, `ERROR`.
+- **Known scope trim:** voice traces (via `RealtimeVoiceOrchestrator`) currently record turn-level granularity (one `REQUEST` + one `FINAL_RESPONSE`/error), not the per-round `LLM_CALL`/`TOOL_CALL` detail Website/WhatsApp traces get — `RealtimeAgentTurn`'s streaming state machine was deliberately left unmodified to avoid regression risk to the K3 barge-in/stale-turn logic. A natural follow-up, not required for this phase's "one shared model, every channel produces a trace" requirement.
+
+### Evaluation Lab
+
+`EvaluationDataset` (per-agent, named) → `EvaluationCase` (one input message + optional deterministic assertions: expected/forbidden tool, expected/forbidden answer substrings, max latency/tokens/cost, whether approval is required) → `EvaluationRun` (one execution of every enabled case) → `EvaluationResult` (`PASS`/`FAIL`/`ERROR` with an optional 0-100 score, linked to the `AgentTrace` that case produced).
+
+- **Runs through the REAL runtime:** `EvaluationRunner` calls the exact same `ChatService.sendMessage(agentId, null, input, dryRun=true)` every real customer message uses — memory, RAG, tools, policy, the LLM, quota, and rate limits are all genuinely exercised. An evaluation that bypassed the real runtime would not be trustworthy.
+- **No real external side effects (hard requirement):** `ToolExecutionContext.dryRun()` is threaded additively through `ChatService`/`AgentRuntime`/`ToolCallResolver` (new overloads; every existing 3-arg/5-arg caller is untouched and still defaults to `false`). Exactly four tools check it and return a clearly-`"simulated": true` result instead of performing the real action: `book_appointment` (no real Calendar write), `send_email` (no real SMTP send), `add_crm_note` and `capture_lead` (no real CRM write/local lead pollution). `SaveMemoryTool`/`ForgetMemoryTool`/`RecordDoNotCallTool`/`TransferToHumanTool` are deliberately NOT guarded — internal-only, reversible, or harmless with no live call in an evaluation context.
+- **Deterministic scoring only** (`EvaluationScorer`) — no LLM-as-judge in this phase, per the spec's own "do not rely only on an LLM judge" requirement; every check is a plain, reproducible comparison against the case's linked trace data. LLM-as-judge scoring is a natural, explicitly-deferred future extension.
+- **Trace link:** every case execution produces its own `AgentTrace` (`executionType=EVALUATION`); `EvaluationResult.traceId` lets the UI jump straight from a failed result to the full execution timeline.
+
+### Replay
+
+`POST .../traces/{traceId}/replay` re-executes a trace's original request through the same real runtime, always in `dryRun=true` mode (`executionType=EVALUATION`, a brand-new conversation and trace — the original trace is never mutated). This is what makes it safe to replay a trace that originally booked an appointment or sent an email without repeating that side effect. There is no privileged "real execution" replay mode in this delivery — every replay is a dry run.
+
+### Permissions
+
+Three organization-scoped permissions, checked via the existing `OrganizationMembershipService.requirePermission` (never `@PreAuthorize`): `TRACE_VIEW`, `EVALUATION_VIEW` (granted to OWNER/ADMIN/MEMBER/VIEWER — read-only for VIEWER), `EVALUATION_MANAGE` (create datasets/cases, start a run — granted to OWNER/ADMIN/MEMBER, not VIEWER, matching `APPROVAL_MANAGE`'s precedent for "a meaningfully different authority than viewing").
+
+### API surface
+
+`GET/POST .../traces`, `GET .../traces/{traceId}`, `POST .../traces/{traceId}/replay`, `GET/POST .../evaluations/datasets`, `GET .../evaluations/datasets/{datasetId}`, `GET/POST .../evaluations/datasets/{datasetId}/cases`, `POST .../evaluations/datasets/{datasetId}/run`, `GET .../evaluations/datasets/{datasetId}/runs`, `GET .../evaluations/runs/{runId}`, `GET .../evaluations/runs/{runId}/results`.
+
+### Dashboard
+
+"Traces" (execution timeline: request/memory/RAG/LLM/tool/final-response rows with durations, token counts, and estimated cost, plus a "Replay (dry run)" action) and "Evaluations" (Datasets → Cases → Run → Results → "View trace" on a failed case) — plain admin tables, deliberately not a premium visual redesign.
+
+## Guardrails + Policy Expansion
+
+A centralized, provider/channel-neutral governance layer controlling what every agent can say, do, access, send, spend, escalate, approve, remember, and execute -- built by OBSERVING and INTEGRATING WITH the existing `AgentRuntime`/`ToolPolicyEngine`/`ApprovalService`/`LlmUsageGuard` pipeline, never a second copy of any of them.
+
+### Architecture
+
+```
+User Request -> AgentRuntime -> GuardrailEngine -> AgentRuntime/Tools/Approval/Providers (unchanged)
+                                    |-- evaluateInput      (before the LLM is ever called)
+                                    |-- evaluateOutput     (after a completed response, before it is persisted/sent)
+                                    |-- evaluateToolExecution (before a tool executes, combined with ToolPolicyEngine)
+                                    `-- evaluateMemoryWrite   (before SaveMemoryTool persists a fact)
+```
+
+`GuardrailEngine` (new, `com.aiagent.platform.guardrail`) is deterministic and side-effect-free -- it only ever returns a `PolicyDecision` (`ALLOW`/`DENY`/`REQUIRE_APPROVAL`/`ESCALATE`/`REDACT`/`BLOCK_AND_RESPOND`); the calling code (`ChatService`, `ToolCallResolver`, `ApprovalService`, `RealtimeVoiceOrchestrator`, `SaveMemoryTool`) is what actually enforces it.
+
+### Precedence
+
+`GuardrailPolicyResolver` merges platform defaults (`app.guardrails.*`) + the organization's configured policy + the agent's configured overrides into one `EffectiveGuardrailPolicy` before any check runs:
+- **List-shaped restrictions** (blocked/escalation topics, forbidden output phrases, blocked email domains) **UNION across every level** -- a restriction added anywhere can never be removed by a more specific level.
+- **Scalar settings** (PII action, max response length, business hours, etc.) use the most specific configured value: agent overrides organization overrides the platform default.
+- Separately, a **decision-combining rule** always resolves toward the stricter outcome: a tool's own `AUTO_EXECUTE` is overridden to `DENY`/`REQUIRE_APPROVAL` by a stricter guardrail decision (`ToolCallResolver#combineWithGuardrail`); a guardrail can never loosen a tool's own `DENY`. The model is never consulted for, and can never influence, any guardrail decision.
+
+### Input guardrails + prompt injection
+
+Blocked topics -> a safe decline, never calling the LLM. Escalation topics -> take priority over blocked topics and route through the EXISTING human-handoff mechanism (voice: `PendingTransferRegistry`/`TelephonyProvider#transferCall`, exactly as if the model itself had called `transfer_to_human`; every other channel: a safe "a team member will help" response). A small, deliberately conservative set of prompt-injection phrasing patterns (e.g. "ignore all previous instructions") is flagged (`app.guardrails.default-prompt-injection-action`, default: flag only, configurable to escalate/block) -- the REAL protection remains architectural: RAG content, memory, and tool results are already treated purely as data (see `ToolExecutionContext`'s Javadoc); nothing in this codebase's prompt construction or tool-authorization path can be redefined by anything the user, retrieved knowledge, or a tool result says.
+
+### Output guardrails + PII
+
+After a completed LLM response, before it is persisted/returned/spoken: forbidden phrases (org-configured, e.g. "guaranteed returns") replace the WHOLE response with a safe answer (never a partial LLM-free rewrite); PII (email, phone, credit-card-shaped, SSN-shaped, secret/API-key-shaped patterns -- see `PiiRedactor`) is redacted, blocked, or escalated per the organization's configured `piiAction`; a configured max length truncates; a configured disclaimer is appended if missing. **PII detection is deterministic pattern matching, not perfect** -- documented false-negative gaps (e.g. phone numbers with no separators) trade fewer false positives for imperfect coverage; never relies on frontend masking.
+
+### Tool/action guardrails
+
+Integrates with (never replaces) `ToolPolicyEngine`'s existing `AUTO_EXECUTE`/`REQUIRE_APPROVAL`/`DENY`: `send_email` gains blocked-recipient-domain and email-body-PII checks; `book_appointment` gains a business-hours window check; `transfer_to_human` gains an enabled/allowed-hours check; an organization-wide `requireApprovalForAllTools` blanket switch overrides every tool's own policy toward stricter. **Re-validated again at approval-execution time** (`ApprovalService#revalidateTool`) -- a policy edited after an approval was created is caught before the action actually runs, never the stale snapshot from when the approval was paused.
+
+### Spend/cost, token/response limits
+
+Deliberately NOT duplicated here -- `LlmUsageGuard`/`OrganizationLlmQuota` (Phase I) remain the sole spend/quota authority; a guardrail decision can pause or deny a request but can never bypass or increase what `LlmUsageGuard` already enforces. Max response length is the one new limit this phase adds (output guardrail, above); memory/RAG/conversation-history/tool-result size limits are unchanged from their existing phases.
+
+### Business hours
+
+One reusable, explicit-timezone (`ZoneId`, never the server's local time) window, configured per organization (`businessHoursEnabled`/`Start`/`End`/`Timezone`), applied to `book_appointment` and `transfer_to_human`. Voice's existing `OutboundCallPolicyService` (do-not-call, quiet hours, hourly/daily/concurrent call limits) is intentionally left as its own already-centralized, already-tested single choke point in this phase -- not re-wired to the new per-organization business-hours config, to avoid regression risk to its existing behavior; a documented future integration point.
+
+### Channels
+
+One `GuardrailEngine`, no per-channel policy engine. Website, WhatsApp, and Voice's non-streaming fallback all funnel through `ChatService#sendMessage` -- guardrails are enforced there ONCE, for every one of those channels simultaneously. Voice's full streaming path (`RealtimeVoiceOrchestrator`) has its own equivalent input-guardrail check at turn start (it bypasses `ChatService` entirely for streaming reasoning -- see the Real-Time Voice V3 section above), reusing the exact same `GuardrailEngine`. Evaluation and Replay (Phase L) call `ChatService#sendMessage(..., dryRun=true)` -- the identical code path -- so guardrails apply identically there, with zero special-casing.
+
+### Memory guardrails
+
+`SaveMemoryTool` checks `GuardrailEngine#evaluateMemoryWrite` before persisting -- a value that looks like a secret/credential/API key is never durably remembered, regardless of how the request was phrased. Memory remains trusted only as contextual data, never security/authorization context (unchanged from its own phase).
+
+### Evaluation + trace + replay integration
+
+Deterministic guardrail-triggered evaluation cases are supported by `EvaluationCase`'s EXISTING fields (`forbidTool`, `forbiddenAnswerHints`, `requireApproval`) -- no changes to `EvaluationScorer`'s schema were needed; a case asserting "this tool must never be called" or "this response must never contain X" already exercises whatever guardrail produced that outcome. Every guardrail decision worth surfacing appears in the trace as a `GUARDRAIL` step (`TraceStepType.GUARDRAIL`) -- a policy reason code and a safe summary, never raw policy configuration or secret content; a trace-persistence failure never breaks the customer-facing response (unchanged `TraceRecorder` guarantee). Replaying a trace re-executes through the real runtime in dry-run mode -- if the organization's policy changed since the original run, the replay's own trace shows the new outcome (e.g. an originally-approved `send_email` now showing `DENY` with a `blocked_email_domain` guardrail step), never the stale original decision.
+
+### Configuration + RBAC
+
+`OrganizationGuardrailPolicy` (org-wide, lazily created on first write, mirroring `OrganizationBilling`'s pattern) and `AgentGuardrailPolicy` (a deliberately trimmed set of per-agent overrides -- topics, PII action, max response length, approval-for-all-tools, transfer-enabled). Two new permissions, checked via the existing `OrganizationMembershipService.requirePermission` (never `@PreAuthorize`): `GUARDRAIL_VIEW` (OWNER/ADMIN/MEMBER/VIEWER) and `GUARDRAIL_MANAGE` (OWNER/ADMIN only -- deliberately narrower than `AGENT_MANAGE`, since guardrail configuration controls safety-critical behavior). `GET`/`PUT /api/organizations/{id}/guardrails` and `.../guardrails/agents/{agentId}`; reading with no configured row reflects platform defaults, never 404s.
+
+### Frontend
+
+Organization Settings -> "Guardrails" tab (Safety, Privacy, Actions, Communication, Business Hours) and each agent's own "Guardrails" tab (a trimmed override set) -- plain language throughout (e.g. "Do not allow this action" rather than `DENY_TOOL_EXECUTION`, "Hand off to a human" rather than `ESCALATE`), no premium visual redesign. The backend remains authoritative; the frontend never itself enforces anything.
+
+### Known V1 limitations (documented honestly)
+
+- PII/phone detection is deterministic pattern matching with known false-negative gaps (see `PiiRedactor`'s Javadoc) -- not a claim of complete coverage.
+- Prompt-injection detection is a small, conservative phrase list, not a general classifier -- the real protection is architectural (untrusted-data boundaries), this is a visibility/flagging aid.
+- Outbound voice calling's own quiet-hours/do-not-call/rate-limit safeguards (`OutboundCallPolicyService`) are not yet wired to the new per-organization business-hours config -- see "Business hours" above.
+- `AddCrmNoteTool`/`LeadCaptureTool` have no dedicated guardrail checks beyond the blanket `requireApprovalForAllTools` switch (the phase's own examples -- "required fields," "duplicate policy," "permitted categories" -- are a documented future extension, not implemented in V1).
+- Output guardrail enforcement never re-generates a response with a second LLM call (no `REGENERATE` action implemented) -- a forbidden-phrase/PII-blocked response is always replaced with a fixed safe message instead, deliberately avoiding an extra `LlmUsageGuard` cost/complexity for V1.
+
+## Model Router + Cost Optimization
+
+Chooses which LLM/model handles each agent turn (and each voice streaming round) to optimize cost/latency **within a safe quality boundary** -- built by inserting one new decision point in front of the existing `LlmUsageGuard` call, never a second `AgentRuntime`, `ToolExecutor`, billing system, or quota system.
+
+### Architecture
+
+```
+AgentRuntime -> ModelRouter -> selected provider/model -> LlmUsageGuard (unchanged quota/billing) -> LLM
+RealtimeAgentTurn -> StreamingModelRouter -> selected StreamingLlmProvider -> unchanged streaming quota accounting -> LLM
+```
+
+`ModelRouter`/`StreamingModelRouter`/`ModelRoutingPolicy` (new, `com.aiagent.platform.router`) decide ONLY which model handles a round -- never authorization, tool permission, approval, tenant, RAG-permission, or billing decisions. The only seam into the rest of the system is an additive `ModelRouteOverride` parameter on a new `LlmUsageGuard#executeCompletion` overload; the pre-existing 6-arg overload delegates with `null` and is byte-for-byte unchanged, so every pre-Phase-N caller and test is unaffected.
+
+### Model catalog
+
+`app.llm.models.catalog` (`application.yaml`) lists each known model as a provider-neutral `LlmModelDefinition`: provider, model ID, display name, tier, tool-calling support, streaming support, context window, enabled. **Deliberately carries no pricing fields** -- cost estimation exclusively reuses the existing `LlmPricingService`, never a second, invented pricing table. Ships with 6 illustrative entries (Anthropic Haiku/Sonnet/Opus, OpenAI Mini/GPT-5/Pro across FAST/BALANCED/PREMIUM) -- update the catalog, not Java code, to add/retire a model.
+
+### Tiers: FAST / BALANCED / PREMIUM
+
+Three deterministic tiers (`ModelTier`, ordinal-ordered). A turn's complexity signal (`ModelRoutingPolicy#computeComplexityTier`) is computed from plain structural facts, never an LLM classifier:
+- **PREMIUM**-worthy: a previous round in this turn already failed, this is the 3rd+ LLM round-trip, 2+ tool calls already executed this turn, or the prompt is unusually long (>~8000 estimated tokens).
+- **BALANCED**-worthy: tools are offered, RAG or memory context is present, or this is a follow-up round.
+- **FAST**: none of the above -- a short, first-round, tool-free, context-free request.
+
+### FIXED vs. AUTO
+
+Every agent has a `modelRoutingMode` (`FIXED` by default -- V27 migration, zero behavior change for every pre-existing agent) or `AUTO`. **FIXED is an unconditional passthrough**: the agent's own configured provider/model is always used, exactly as before this phase existed. AUTO consults, in order: the agent's own `preferredModelTier` (a floor) and `maxModelTier` (a ceiling) -> the organization's plan-allowed tiers (`PlanLimitService#allowedModelTiers`, a ceiling that always wins) -> the automatic complexity-based router. **Explicit customer configuration (FIXED mode, or an agent's own max tier) is never silently overridden** -- the plan ceiling can only ever clamp AUTO mode down, never force a FIXED agent onto a different model.
+
+### Tool-aware, RAG-aware, and voice-aware routing
+
+A candidate model MUST support tool calling if tools are offered, MUST support streaming if the caller requires it (voice), and MUST have a large enough context window for the current prompt -- capability is never traded away for cost. If no compatible model exists at the target tier, the search degrades to progressively lower tiers (never higher -- a lower tier is a capability subset, never an upgrade) before finally falling back to the agent's own already-working configured model as an absolute last resort (`reasonCode=NO_COMPATIBLE_MODEL_IN_CATALOG`). Voice's `StreamingModelRouter` always requires streaming capability and routes once per turn (not per streaming round, for latency); it is unaffected by, and does not alter, `VOICE_REALTIME_ENABLED`/`VOICE_REALTIME_LLM_STREAMING_ENABLED`.
+
+### Plan-aware routing
+
+`PlanLimits.allowedModelTiers` (`app.billing.plans.{free,starter,pro,business}.allowed-model-tiers` in `application.yaml`) defines which tiers each plan may reach in AUTO mode -- e.g. FREE is FAST-only, PRO/BUSINESS reach PREMIUM. An organization with no billing row yet is unrestricted (matching `PlanLimitService`'s existing "not onboarded = not enforced" convention), never a FREE-equivalent default. Plan names are never hardcoded in router code -- only tier sets, read live on every request (a plan upgrade changes routing on the very next turn, no redeploy).
+
+### Cost estimation
+
+Reuses `LlmPricingService#estimateCostUsd` exclusively for the model actually selected (post-degradation, never the originally-targeted tier). `costEstimated=false`/`estimatedCostUsd=null` whenever pricing is unknown -- never a fabricated number.
+
+### Provider fallback
+
+If the primary candidate's LLM call itself fails, `AgentRuntime` retries **once** with the router's first fallback candidate (a same-or-lower-tier, capability-compatible alternative); if that also fails, the ORIGINAL exception is rethrown (never the fallback's), preserving exact exception-type compatibility for every existing caller. **This retry is always safe regardless of turn history**: a round's own tool calls only ever execute after that round's LLM response has already succeeded, so a round that failed at the LLM-call stage has, by construction, no tool call of its own to repeat. FIXED-mode agents have no fallback candidates (`ModelRouteDecision.fixed`) -- an unavailable FIXED model fails the turn cleanly rather than being silently substituted.
+
+### Trace + evaluation integration
+
+The existing `LLM_CALL` trace step is enriched with two new optional columns (`modelTier`, `routeReason`) -- no new trace hierarchy. `EvaluationCase.expectedModelTier` (optional) lets a regression case assert which tier a turn was actually routed to, checked against the real trace's `LLM_CALL` step(s) by `EvaluationScorer`, never a second, independently-computed value.
+
+### APIs
+
+`GET`/`PUT /api/organizations/{id}/agents/{agentId}/model-routing` (mode, preferred/max tier) and `POST .../model-routing/explain` (a side-effect-free routing simulation -- **never calls an LLM**, pure `ModelRoutingPolicy` computation, useful for debugging/transparency). Reuses the existing `AGENT_VIEW`/`AGENT_MANAGE` permissions -- routing mode is agent configuration, not a meaningfully different authority, so no new permission was introduced.
+
+### Frontend
+
+Each agent's "Model Routing" tab: Fixed vs. Automatic, and (when Automatic) an optional preferred/maximum tier -- plain language, no exposed internal scoring. The Trace Viewer's LLM_CALL steps now show the tier used and the routing reason code alongside provider/model/tokens.
+
+### Security
+
+The router never trusts a model ID, provider, or tier from the frontend or from the LLM's own output -- `RouteExplanationRequest` has no such field at all, and free-text input is never parsed semantically for model selection. A client raising an agent's `maxModelTier` to PREMIUM can never exceed the organization's actual plan ceiling. Cross-tenant model-routing configuration access 404s (same tenant-scoping convention as every other agent-scoped endpoint). Guardrail enforcement is completely independent of routing mode -- a blocked topic never reaches the LLM regardless of FIXED/AUTO.
+
+### Known V1 limitations (documented honestly)
+
+- **Routing is fully deterministic in V1** -- no LLM-based intent/complexity classifier; complexity is inferred from structural signals only (tool/RAG/memory presence, round number, prompt length, prior failures). Semantic routing (e.g. classifying "is this question hard?") is a documented future phase, not implemented here.
+- Cost budgeting is per-request estimation only (reusing `LlmPricingService`) -- monthly cost budgets are not implemented; the existing token/request quota system (`OrganizationLlmQuota`) remains the sole hard spend limit.
+- Voice's initial PENDING usage-record placeholder briefly shows the agent's own (not yet routed) provider/model until the streaming completion finalizes it -- a minor, harmless cosmetic gap, not a billing or authorization issue.
+- Real-provider voice routing validation (an actual streaming call to a FAST vs. BALANCED model against live Anthropic/OpenAI APIs) is deferred to the same staging validation process used for Voice Production Readiness -- this phase's automated tests mock every provider call, as with every other phase.
+
+## Outcome Analytics + Business Impact
+
+Connects data this platform already tracks (conversations, leads, appointments, calls, tools, CRM syncs, emails, AI cost) into an industry-neutral answer to "how much business value did my AI agent create?" -- built as one generic outcome framework, never per-industry analytics classes.
+
+### Architecture
+
+```
+Agent Execution -> Business Event -> OutcomeEvent -> Aggregation -> Analytics API -> Dashboard
+```
+
+`com.aiagent.platform.analytics` is new. `OutcomeEventService#record` is the ONLY place `OutcomeEvent` rows are written, called from the handful of EXISTING services that already own a genuine, trusted domain transition -- `LeadService`, `AppointmentService`, `TransferToHumanTool`, `VoiceSessionService`, `CrmSyncService`, `SendEmailTool`. No new billing system, quota system, model-router change, or workflow engine was introduced.
+
+### Outcome model
+
+`OutcomeEvent`: `organizationId`, `agentId`, `conversationId` (nullable), `channel` (nullable, resolved from the conversation, `null` when unknown -- never guessed), `outcomeType`, `outcomeStatus` (`SUCCESS`/`FAILED`/`CANCELED`), `sourceType`/`sourceId` (points back at the authoritative row -- a `Lead`, `Appointment`, `VoiceSession`, or `Conversation`), `occurredAt`, a small non-PII `metadata` JSON blob. Append-only, never updated.
+
+**`OutcomeType`** (evidence-based, deliberately NOT the full list the phase's own spec offered as "possible"): `LEAD_CREATED`, `LEAD_QUALIFIED`, `APPOINTMENT_BOOKED`, `APPOINTMENT_COMPLETED`, `APPOINTMENT_CANCELED`, `HUMAN_HANDOFF`, `CALL_COMPLETED`, `CRM_SYNCED`, `EMAIL_SENT`. `CONVERSATION_RESOLVED`, `FOLLOW_UP_SCHEDULED`, `FEEDBACK_COLLECTED`, and `CUSTOMER_OPT_OUT` were evaluated and left out -- this codebase has no existing trusted domain transition to back them honestly (conversations never transition to a "resolved" state, there is no follow-up/feedback/opt-out mechanism at all). Adding them would mean fabricating a signal.
+
+### Event generation -- trusted transitions only
+
+Never emitted because the model said something in text. Only emitted when a real, already-committed domain action happened:
+- `LeadService#captureLead` (new lead) -> `LEAD_CREATED`; the new `LeadService#updateStatus`/`LeadController PATCH .../leads/{id}/status` transitioning a lead TO `QUALIFIED` -> `LEAD_QUALIFIED` (the only `LeadStatus` this catalog has a dedicated outcome for).
+- `AppointmentService#bookAppointment` success -> `APPOINTMENT_BOOKED`; the new `AppointmentService#updateStatus`/`AppointmentController` (new, read+status-update only) transitioning to `COMPLETED`/`CANCELLED` -> `APPOINTMENT_COMPLETED`/`APPOINTMENT_CANCELED` (`AppointmentStatus.COMPLETED` is a new, additive enum value -- appointments were previously only ever `BOOKED`/`CANCELLED`, with `CANCELLED` itself never actually reachable before this phase either).
+- `TransferToHumanTool` execution (a genuinely executed tool call, past every guardrail/policy check -- not just LLM text) -> `HUMAN_HANDOFF`.
+- `VoiceSessionService`'s single shared `finalize(session)` (called from both the Twilio-webhook and orchestrator-decided call-end paths) when the final status is `COMPLETED` -> `CALL_COMPLETED`.
+- `CrmSyncService` successful sync -> `CRM_SYNCED` (idempotent per lead -- tracks "was this lead ever synced," not one row per attempt).
+- `SendEmailTool` successful send -> `EMAIL_SENT`.
+
+None of these fire during evaluation/replay dry-runs (`ToolExecutionContext#dryRun()`) -- a dry-run turn is not a real customer interaction and must never inflate real analytics.
+
+### Source of truth
+
+`OutcomeEvent` is never authoritative for the underlying fact -- `Lead`/`Appointment`/`VoiceSession`/the CRM mapping remain the system of record; `OutcomeEvent` exists purely so analytics has one place to aggregate business outcomes from. Guardrail/approval-interaction analytics (section 22) deliberately reads directly from the EXISTING `AgentTraceStep` (`GUARDRAIL` steps) and `ApprovalRequest` tables instead of duplicating them into a second `OutcomeEvent` copy.
+
+### Attribution + multi-channel
+
+`channel` is resolved once, at write time, from the trusted `conversationId` -- never guessed, and never duplicated across channels for the same business outcome (one lead is one `LEAD_CREATED` row regardless of how many channels it was later touched from). A `conversationId` that cannot be resolved leaves `channel=null` ("unknown"), which the API surfaces as its own bucket rather than silently dropping it. `EMAIL_SENT`/`HUMAN_HANDOFF` have no dedicated persisted entity of their own, so they use the conversation id as their idempotency source -- meaning at most one of each is ever counted per conversation in V1 (a documented, honest simplification, not a duplicate-counting risk).
+
+### Funnel
+
+Conversations -> Leads -> Qualified -> Appointments Booked -> Appointments Completed (`GET .../analytics/funnel`) -- purely descriptive of whatever actually happened; an organization with no leads/appointments concept simply sees zeros, never an error.
+
+### Core metrics + definitions (`GET .../analytics/outcomes`)
+
+Conversations, unique customers (distinct leads captured), leads created, qualified leads, appointments booked/completed/canceled, human handoffs, calls completed, emails sent, CRM syncs. **`leadConversionRate`** = qualified leads ÷ leads created (a fraction, e.g. `0.5`). **`appointmentConversionRate`** = appointments booked ÷ conversations. **`aiHandledPercentage`** = (conversations − human handoffs) ÷ conversations × 100 (already a percentage, e.g. `92.0`). **`averageResponseLatencyMs`** reuses the existing `AgentTrace.durationMs`. Every rate is `null` (never `0` or an exception) when its denominator is zero. **Not computed in V1** (no trusted source yet): resolution rate, average time to resolution, feedback collected -- see Known Limitations.
+
+### Cost vs. outcome
+
+Reuses the EXISTING `LlmPricingService` exclusively, grouped by provider/model (a handful of rows, never one row per raw usage record). `costEstimated=true` only when pricing was known for every group with nonzero usage; otherwise cost is `null`, never a fabricated or partial number. `costPerQualifiedLead`/`costPerAppointment` are `null` when their denominator is zero. **Channel-level cost is not available in V1** -- `LlmUsageRecord` (the authoritative usage/cost source) has no channel column, and adding one would mean widening a heavily-used, quota-enforcing hot-write-path table for analytics-only convenience; documented as a limitation rather than done.
+
+### Estimated business value (never actual revenue)
+
+Optional, per-organization `OrganizationOutcomeValueConfig` (lazily created on first write, mirroring `OrganizationBilling`'s pattern): currency, estimated value per lead/appointment/conversion. `estimatedValuePerConversion` is applied to **completed appointments** -- this catalog has no dedicated "lead converted" outcome type, and a completed appointment is the closest genuinely trusted transition to "a conversion" V1 tracks. Whenever any value is configured, the computed total is ALWAYS labeled `"Estimated value influenced"` in the API response -- never `"Actual revenue"`. `null` (not `$0`) when nothing is configured.
+
+### Channel + agent performance
+
+`GET .../analytics/channels` / `.../analytics/agents` -- conversations/leads/qualified/appointments/handoffs per channel or agent, using normalized rates (never raw-count ranking). Agents with zero conversations in the selected range are omitted from the agent breakdown (comparing an inactive agent isn't meaningful).
+
+### Time range + timezone
+
+`from`/`to` (optional `Instant` query params); defaults to the last `app.analytics.default-range-days` (30) when omitted. **Timezone**: this codebase has no organization-level timezone field -- date-range filtering against `LocalDateTime` columns (`Conversation.createdAt`, `AgentTrace.startedAt`, `ApprovalRequest.createdAt`) uses the SERVER's own default zone, matching how every `@CreatedDate` column in this codebase is already implicitly captured (never a hardcoded UTC that would silently disagree with them and exclude in-range rows). `OutcomeEvent.occurredAt` itself is a pure `Instant`, unaffected. Not currently configurable per organization.
+
+### Trace linkage + evaluation separation
+
+Drill-down (`GET .../analytics/outcomes/{outcomeType}`) includes a best-effort `traceId` -- the most recent `AgentTrace` for the same conversation at or before the event's own timestamp; `null` if none found. Never a duplicate copy of trace content, always the real trace id. Evaluation scores (Phase L) and business outcomes are two SEPARATE categories, never conflated -- a successful evaluation run proves the agent followed expected behavior, not that a customer converted.
+
+### Failure tolerance (hard requirement)
+
+`OutcomeEventService#record` runs in its own `PROPAGATION_REQUIRES_NEW` transaction wrapped in try/catch -- a failure recording an outcome event is logged at WARN and swallowed, and can NEVER roll back or otherwise affect the caller's own already-in-progress business transaction (a lead capture, an appointment booking). Outcome analytics is observability, never the transactional source of truth. Idempotency is a real Postgres `INSERT ... ON CONFLICT DO NOTHING`, keyed on `(organizationId, outcomeType, sourceType, sourceId)` -- a retried request or duplicate webhook delivery is a silent no-op, never a duplicate row.
+
+### APIs + permissions
+
+`GET/PUT .../analytics/value-config`, `GET .../analytics/{outcomes,funnel,channels,agents,cost,guardrails}`, `GET .../analytics/outcomes/{outcomeType}` (paginated drill-down). Read access uses the new `ANALYTICS_VIEW` permission (seeded to OWNER/ADMIN/MEMBER/VIEWER -- analytics is fully read-only aside from value-config); the value-config write reuses the EXISTING `ORGANIZATION_MANAGE` permission (OWNER/ADMIN only) rather than inventing a second management permission for one small config write.
+
+### Frontend
+
+New "Analytics" dashboard page (`/organizations/{id}/analytics`): core metric cards, AI cost + estimated business value, a funnel, channel/agent performance tables, date-range presets + agent/channel filters, and a small business-value configuration form. Every unknown/undefined figure renders as `"--"`, never a fabricated `$0.00` or `0%`. Guardrail/policy-interaction analytics has a backend API (`GET .../analytics/guardrails`) but no dedicated frontend view yet -- a documented V1 scope trim, not an oversight.
+
+### Database
+
+New migration `V29__add_outcome_events_organization_foreign_keys.sql` -- `V28` (the original `outcome_events`/`organization_outcome_value_config` tables) shipped without a foreign key back to `organizations`, unlike every other per-organization table in this codebase; since V28 was already applied (its checksum locked), V29 adds the missing `ON DELETE CASCADE` foreign keys additively rather than editing V28. V1-V27 remain untouched.
+
+### Known V1 limitations (documented honestly)
+
+- Resolution rate, average time to resolution, and feedback-collected are NOT computed -- no trusted domain source exists yet (conversations never transition to a "resolved" state; there is no feedback-collection mechanism).
+- `CONVERSATION_RESOLVED`, `FOLLOW_UP_SCHEDULED`, and `CUSTOMER_OPT_OUT` are not implemented outcome types for the same reason.
+- Channel-level AI cost is not available (`LlmUsageRecord` has no channel column).
+- `EMAIL_SENT`/`HUMAN_HANDOFF` are capped at one counted occurrence per conversation (no better persisted identifier exists for them in V1).
+- Timezone handling uses the server's own default zone, not a per-organization setting.
+- Guardrail/policy-interaction analytics has a backend API without a dedicated frontend view yet.
+
+## Instagram Channel + Social Lead Automation
+
+Instagram is a **channel**, not a second AI pipeline. An inbound Instagram DM flows through the exact same `ChatService` → `AgentRuntime` → RAG/memory/tools/Human Approval/Guardrails → `LlmUsageGuard` → LLM pipeline every other channel (Website, WhatsApp, Voice) already uses — nothing about that pipeline was duplicated or modified for this phase. **Nothing here is required to run the app.** With no Meta credentials configured, the app boots normally, every other channel keeps working, and the Instagram connect action safely reports "not available" instead of crashing.
+
+### Architecture
+
+`InstagramWebhookController`/`InstagramWebhookService` verify Meta's webhook signature and normalize Meta's Messenger-Platform-style payload (`entry[].messaging[]`, distinct from WhatsApp Cloud API's own `entry[].changes[].value.messages[]` shape) into an app-level `InboundInstagramMessage` — Meta's raw JSON is never leaked past this point. `InstagramChannelAgentRouter` resolves the receiving Instagram professional account to an organization and default agent entirely server-side; a customer's message can never specify or influence which organization, agent, or tenant it reaches. `InstagramChatService` (the channel adapter) then resolves or creates a **stable, identity-derived conversation** (`visitorId = "instagram:" + externalUserId`, `Conversation.channel = INSTAGRAM`) and calls the exact same `ChatService.sendMessage` every other channel calls. The response is normalized back out through `InstagramProvider` (a Meta-specific implementation, `MetaInstagramProvider`, behind a provider-neutral interface — `AgentRuntime` and every tool have zero knowledge Meta or Instagram exist at all).
+
+Meta echoes the platform's own outbound replies back through the *same* webhook (`message.is_echo == true`) — `InstagramWebhookService` explicitly filters these out before they are ever converted to an inbound message, preventing an infinite reply loop. Processing is fully **synchronous** within the webhook request, matching every other channel's pattern.
+
+### Meta API decision (documented assumption — verify before production use)
+
+This phase targets **"Instagram API with Instagram Login"** — the newer Meta product that authorizes directly against an Instagram professional account without requiring a linked Facebook Page (unlike the older "Instagram API with Facebook Login"). Instagram Messaging is a standard **OAuth 2.0 authorization-code redirect flow**, structurally different from WhatsApp Cloud API's Embedded Signup popup — see `InstagramOAuthService`'s Javadoc for the full reasoning. This integration therefore reuses the same provider-neutral `OAuthState`/`OAuthStateRepository` server-side-redirect infrastructure Google Calendar and HubSpot already use, **not** WhatsApp's `FB.login` pattern.
+
+The exact endpoint paths (`api.instagram.com/oauth/access_token`, `graph.instagram.com/v21.0/...`), the two-step short-lived → long-lived token exchange, and the default OAuth scopes (`instagram_business_basic,instagram_business_manage_messages`) reflect this phase's best-effort reading of Meta's published documentation and have **not been verified against a live Meta app** (no Meta staging credentials were available while building this phase). If Meta's actual current requirements differ, only `InstagramApiClient`'s URLs/field names need to change — no caller depends on Meta's specific shapes.
+
+### One-time Meta developer setup (platform owner only — never per-customer)
+
+This application cannot create or verify Meta business assets on your behalf; the steps below are performed once by whoever operates this platform, in [Meta's developer console](https://developers.facebook.com/):
+
+1. Create a Meta App (or reuse the existing WhatsApp one) with the **Instagram** product added, using **"Instagram API with Instagram Login"**.
+2. Note the App ID (`META_INSTAGRAM_APP_ID`) and App Secret (`META_INSTAGRAM_APP_SECRET`) from Settings → Basic.
+3. Configure a valid OAuth **Redirect URI**: `https://<your-api-host>/api/public/integrations/instagram/callback` — this is `META_INSTAGRAM_REDIRECT_URI`.
+4. Under Instagram → Configuration, set the **Webhook URL** to `https://<your-api-host>/api/public/instagram/webhook` and a **Verify Token** of your choosing — the same value goes in `META_INSTAGRAM_VERIFY_TOKEN`. Subscribe to the `messages` webhook field.
+5. Confirm the required scopes/permissions and complete Meta's App Review for Instagram Messaging before going live with real customers — this application cannot do this step for you, and the exact review requirements are Meta's to define, not this codebase's.
+
+Once this one-time setup is done, individual customer organizations connect their own Instagram professional account entirely through the dashboard (see below) — no further platform-owner involvement per customer.
+
+### Environment variables
+
+None of these are required to start the app on any profile.
+
+| Variable | Purpose |
+|---|---|
+| `META_INSTAGRAM_APP_ID` | The platform's Meta App ID for the Instagram product. |
+| `META_INSTAGRAM_APP_SECRET` | Used for the OAuth token exchange and to verify the `X-Hub-Signature-256` header on every inbound webhook delivery — an unsigned/forged payload is never processed. Never logged, never returned by any API response. |
+| `META_INSTAGRAM_REDIRECT_URI` | The registered OAuth redirect URI Meta sends the browser back to after consent. |
+| `META_INSTAGRAM_VERIFY_TOKEN` | Compared against `hub.verify_token` during Meta's one-time webhook subscription handshake. Never logged. |
+| `APP_INSTAGRAM_ENCRYPTION_KEY` | Base64-encoded 32-byte AES-256 key encrypting the stored Meta access token at rest — its own isolated key, separate from Google Calendar's/HubSpot's/WhatsApp's. |
+| `META_INSTAGRAM_AUTH_BASE_URL`, `META_INSTAGRAM_TOKEN_BASE_URL`, `META_INSTAGRAM_API_BASE_URL`, `META_INSTAGRAM_OAUTH_SCOPES`, `META_INSTAGRAM_CONNECT_TIMEOUT_SECONDS`, `META_INSTAGRAM_READ_TIMEOUT_SECONDS` | Meta endpoint base URLs, OAuth scopes, and HTTP timeouts — sensible defaults, rarely need overriding. |
+
+### Client connection flow (per customer)
+
+Dashboard → Organization Settings → Integrations → **Instagram** → *Connect Instagram* calls `POST .../instagram/connect`, which persists a single-use, expiring, tenant-bound `OAuthState` row and returns Meta's authorization URL; the whole browser navigates there. After the customer approves on Meta's own consent screen, Meta redirects to the public `GET /api/public/integrations/instagram/callback` endpoint, which resolves the target organization **only** from the server-side `OAuthState` row (never from any request parameter), exchanges the code for a token, independently verifies that token via a live `/me` call before trusting it, and redirects the browser back to the dashboard with `?instagram=connected` or `?instagram=error`. After connecting, the organization owner/admin selects which agent handles that account (`PUT .../instagram/default-agent`, validated server-side to belong to the same organization).
+
+### Webhook verification and idempotency
+
+`GET /api/public/instagram/webhook` handles Meta's one-time subscription handshake — returns the challenge only when `hub.verify_token` matches `META_INSTAGRAM_VERIFY_TOKEN` exactly, 403 otherwise (including when unconfigured — a safe-closed default for local development). `POST /api/public/instagram/webhook` verifies the `X-Hub-Signature-256` HMAC-SHA256 header against the raw request body before ever parsing it for content — a missing or invalid signature is rejected with 400. Every inbound message's Meta-assigned id is recorded in `instagram_inbound_events`, whose `provider_message_id` column carries a real, database-enforced unique constraint (`INSERT ... ON CONFLICT DO NOTHING`, not an in-memory cache) — a Meta redelivery of the same message is detected and dropped before any LLM call, lead, appointment, email, or CRM write can happen a second time.
+
+### Identity, memory, and tools
+
+An Instagram customer's memory subject is derived from the same conversation's verified `visitorId` (`instagram:<externalUserId>` → `MemorySubjectType.INSTAGRAM_USER`), via `MemorySubjectRef.fromVisitorId` — the identical trust boundary the web channel's `WEB_VISITOR` and WhatsApp's `WHATSAPP_PHONE` subjects already rely on. Every tool already enabled for an agent (knowledge search, lead capture, calendar booking, CRM sync, email, memory) works unchanged over Instagram — no tool contains any Instagram-specific logic; all of them depend only on the channel-agnostic `ToolExecutionContext`. Lead capture, CRM sync, appointment booking, and outcome analytics therefore all apply automatically with `channel = INSTAGRAM` — zero Instagram-specific business logic exists anywhere in those systems.
+
+### Human Approval over Instagram
+
+A `REQUIRE_APPROVAL` tool call pauses exactly as it does for every other channel — the customer receives only the existing, generic "this needs a quick review" message over Instagram, never any internal tool/argument/approval-id detail. Once a human approves or rejects from the dashboard, `ApprovalService` resumes the paused agent run and actively pushes the final resumed response back out over Instagram via `InstagramOutboundDispatcher` (a no-op for every non-Instagram conversation), since there is no still-open HTTP request from the original webhook delivery to return the answer to.
+
+### Rate limiting and plan gating
+
+The public webhook POST endpoint is rate-limited per client IP (`app.rate-limit.instagram-webhook.*`), on top of every existing protection. Connecting Instagram is a plan-gated capability (`BillingCapability.INSTAGRAM`, enabled on Pro/Business plans — see the Billing section above); an already-connected account remains fully functional after a downgrade, only *initiating a new connection* is blocked, returning HTTP 402. Every Instagram-triggered LLM call goes through the exact same `LlmUsageGuard`/`OrganizationLlmQuota` enforcement as every other channel — there is no separate Instagram quota.
+
+### Security
+
+- **Tenant isolation**: an Instagram professional account's id (`instagramBusinessAccountId`) is globally unique (a real database constraint) and is the only thing `InstagramChannelAgentRouter` ever trusts to resolve an organization — never anything from the message content itself. A prompt-injection attempt asking the agent to "act as" or reveal another organization's data cannot succeed because tool execution always uses the trusted, server-resolved `ToolExecutionContext`, never anything from the model's own output.
+- **No secrets in responses or logs**: the Meta access token is AES-256-GCM encrypted at rest with its own isolated key (`InstagramTokenEncryptor`) and is never returned by any API response, logged, or included in an exception message; `META_INSTAGRAM_APP_SECRET`/`META_INSTAGRAM_VERIFY_TOKEN` are never logged, including on a failed verification attempt.
+- **Safe failure on unsupported content**: a message type this phase doesn't support (image, story reply, ...) gets a short, user-friendly text reply — the webhook handler never crashes on an unrecognized payload shape.
+- **No message loops**: Meta's own echo of the platform's outbound replies is explicitly filtered out before ever reaching the chat pipeline.
+- **V1 scope**: text messages only; no bulk/proactive outreach, no cold-DM automation, no follow/unfollow automation — only provider-approved, policy-compliant conversational responses to inbound messages.
+
+### Local development
+
+With no `META_INSTAGRAM_*` variables set, the app boots normally; the Instagram tab shows "Not connected" with a clear message that platform setup is required, and every other feature (web chat, WhatsApp, Voice, the embeddable widget, Calendar/CRM/email integrations, billing) is completely unaffected. Automated tests never call the real Meta Graph API — `InstagramApiClient` is mocked in every test that exercises the connection/webhook flow. Manually verified against a live local process (see the phase report): with Meta credentials fully unset, status reads `NOT_CONNECTED`, `POST .../instagram/connect` fails safely with 503, and webhook verification fails safely with 403; with only a local webhook secret configured (no real Meta app), signed webhook deliveries to an unrecognized account were measured at ~4.4ms average round-trip and duplicate deliveries at ~1.8ms average (idempotency short-circuit) on a local development machine — not a production benchmark.
+
+### Known V1 limitations (documented honestly)
+
+- Only "Instagram API with Instagram Login" is targeted; the exact endpoint paths/scopes have not been verified against a live Meta app (no staging credentials were available while building this phase).
+- Text messages only — images, story replies, quick replies, and interactive messages are not implemented (the `InboundInstagramMessage`/`InstagramApiClient` abstractions are designed so this is additive later, not a redesign).
+- No bulk/proactive Instagram outreach of any kind — by design, not an oversight (see the phase's explicit compliance requirements).
+- No cross-channel auto-handoff (Instagram → WhatsApp/Voice/Email) — only the minimal shared channel abstraction needed for a future phase to add this deliberately.
+- No dedicated "Verify Connection" frontend action — the existing status endpoint (reflecting `CONNECTED`/`ERROR` from the last real Meta call) already serves as the practical signal; a dedicated non-message-sending verification call was not added in V1.
+
+## Customer 360 + Cross-Channel Journey Automation
+
+Automatically follows up with a lead across channels -- WhatsApp, Instagram, Voice -- ONLY when
+the organization's plan, its actual channel connection, the customer's reachability, and their
+consent all allow it at the exact moment a step runs. The Journey Engine orchestrates; it never
+becomes a second AI brain -- every actual message/call goes through the exact same `ChatService`/
+`AgentRuntime`/`OutboundCallService` pipeline every other channel already uses.
+
+### Source channel vs. follow-up channel
+
+Deliberately separate concepts. A lead's `sourceChannel` (where they came from) is never forced to
+equal a step's `preferredChannel` (which channel that specific outreach attempt should try):
+
+```
+WhatsApp lead   → WhatsApp follow-up → Voice only if subscribed+connected+consented
+Voice lead      → Voice follow-up    → WhatsApp only if subscribed+connected+consented
+Instagram lead  → Instagram → WhatsApp → Voice   (each a separate step; any step whose channel
+                                                    isn't eligible is safely skipped, and the
+                                                    journey moves on to the next step)
+```
+
+### The hard requirement: channel entitlement
+
+**The existence of a phone number never implies Voice permission — or any other channel's
+permission.** Before any outbound action, `ChannelEntitlementResolver` checks, freshly, every
+single time (never cached, never trusted from journey-creation time):
+
+1. Plan capability (`BillingCapability.WHATSAPP`/`INSTAGRAM`/`VOICE`)
+2. Channel connection (a real `CONNECTED` WhatsApp/Instagram/Voice connection row)
+3. Customer reachability (a `CustomerChannelIdentity` exists and is `reachable`)
+4. Opt-out (channel-agnostic, plus Voice's existing `DoNotCallEntryRepository`)
+5. Business hours (reuses `GuardrailEngine`'s existing window check)
+6. Rate limit (a per-organization-per-channel hourly ceiling on successful actions)
+
+`WEB` is never a valid proactive follow-up channel — a web visitor token has no durable,
+push-capable address. A plan downgrade, a channel disconnect, or an opt-out recorded ten seconds
+ago is honored on the very next attempt, because this check runs fresh at execution time, never at
+journey-creation time.
+
+### Customer 360 + identity linking
+
+A lightweight `Customer` anchor row aggregates existing information (never replaces
+Lead/Conversation/Memory): one row per verified/observed `CustomerChannelIdentity` (a WhatsApp
+phone, an Instagram IGSID, a voice caller number). The **only** automatic identity link this phase
+performs is a same-organization, same-normalized-phone match between two provider-verified,
+phone-native channels (`WHATSAPP`/`VOICE`) — e.g. a customer who calls in on Voice and later
+messages the same number on WhatsApp resolves to the same `Customer`. Names, emails, companies, and
+LLM guesses never merge identities.
+
+### Journey model
+
+`CustomerJourney` (mutable "live" definition, editable in the dashboard) → `JourneyStep`s (`TRIGGER`,
+`WAIT`, `CONDITION`, `SEND_MESSAGE`, `MAKE_CALL`, `UPDATE_STAGE`, `HUMAN_HANDOFF`, `END` — a small,
+closed vocabulary, never a scripting language) → `JourneyExecution` (one customer's run). An
+execution **freezes a snapshot** of the journey's steps at start time — editing a journey later can
+never retroactively change an already-running execution's behavior (journey versioning by
+snapshot, not by mutable shared state).
+
+Triggers are trusted business events only (`LEAD_CREATED`, `LEAD_QUALIFIED`, `APPOINTMENT_BOOKED`,
+...) — fired by `LeadService`/`AppointmentService` immediately after their own durable write,
+exactly like they already fire `OutcomeEventService` — never based on raw LLM output.
+
+**Channel selection**: for a `SEND_MESSAGE`/`MAKE_CALL` step, the candidate list is the step's
+preferred channel (or the execution's source channel if unset) followed by same-action-type
+fallback channels, evaluated in order. The first `AVAILABLE` one wins. If none are eligible, the
+step's action is recorded `SKIPPED` and the execution simply advances to the next step — which is
+how "Instagram → WhatsApp → Voice, but Voice isn't subscribed" naturally becomes "Instagram →
+WhatsApp → END" without any special-case branching logic.
+
+**Customer-response cancellation**: a genuine reply on WhatsApp or Instagram (hooked at the
+webhook-service layer, so it can never be confused with the journey engine's own proactive
+messages) cancels any still-`PENDING` execution for that customer — the live conversation takes
+precedence, and no duplicate automated outreach is ever sent. (Voice inbound cancellation is a
+documented V1 limitation — Voice's real-time streaming pipeline has no equivalent single choke
+point yet.)
+
+### Reuse, not duplication
+
+- `SEND_MESSAGE` delegates to `WhatsAppChatService`/`InstagramChatService`'s existing
+  `handleInboundMessage` — resolve-or-create the stable conversation, run the real
+  `ChatService`/`AgentRuntime` (memory, RAG, tools, guardrails, approval all apply automatically),
+  dispatch the response. The step's `purpose` field is a journey-author-written instruction (e.g.
+  "Follow up on their interest in a 2BHK apartment") — the LLM crafts the actual customer-facing
+  wording, the journey engine never becomes a second AI brain.
+- `MAKE_CALL` never talks to Twilio directly — it only creates an `OutboundCallSchedule` row via a
+  new trusted, system-triggered entry point on the existing `OutboundCallService`; the existing
+  `OutboundCallScheduler`/`OutboundCallPolicyService` pipeline (do-not-call, quiet hours,
+  concurrent/hourly/daily limits, monthly minute quota) takes it from there, completely unmodified.
+- Trace, Outcome Analytics, Guardrails, Approval, Billing quota enforcement all apply automatically
+  the moment a journey action reaches the real pipeline — zero journey-specific code exists in any
+  of those systems.
+
+### Idempotency and multi-instance safety
+
+Every due `JourneyExecution` is claimed via one atomic conditional `UPDATE ... WHERE status =
+'PENDING' AND next_run_at <= :now` (mirroring the existing `OAuthState#claim` pattern) — two
+backend instances racing on the same due execution can never both win. Every concrete outbound
+attempt additionally inserts a real, database-enforced `(executionId, stepId, attemptNumber)`
+unique row via `INSERT ... ON CONFLICT DO NOTHING` before ever dispatching — defense in depth on
+top of the atomic claim. `JourneyScheduler` is a lightweight `@Scheduled` poller (no Quartz),
+processing one bounded action per execution per tick, with no long-held transaction across the
+network call to WhatsApp/Instagram/Voice.
+
+### Loop and duration protection
+
+Every step transition increments a `transitionCount`; an execution exceeding a configurable
+ceiling (`app.journey.max-transitions`, default 50) is force-`FAILED`, never allowed to loop
+forever. Every execution has an `expiresAt` (`journey.maxDurationMinutes` from start, default 30
+days) — checked before every action, never left running indefinitely.
+
+### Generic external lead intake
+
+`POST /api/public/lead-intake` lets an external platform (Zapier, a spreadsheet automation, a
+custom webhook) submit a lead without ever choosing which organization/agent it belongs to — a
+per-organization bearer API key (enabled via Organization Settings → Generic Lead Intake, shown
+exactly once) is the ONLY signal that determines ownership. Only the key's SHA-256 digest is
+stored (a high-entropy random secret needs no salted/slow hash, and a plain digest is indexable for
+O(1) lookup — see `LeadIntakeService`'s Javadoc for why this is deliberately different from
+password hashing). A synthetic, immediately-`CLOSED` `Conversation` is created purely to satisfy
+`Lead`'s existing schema, and the request is handed to the exact same `LeadService.captureLead`
+every other lead-capture path already uses — no second Lead/CRM model.
+
+### RBAC
+
+Two new permissions: `JOURNEY_VIEW` (read journeys/executions/Customer 360 — seeded to every role
+including VIEWER, like `ANALYTICS_VIEW`) and `JOURNEY_MANAGE` (create/edit/enable/disable journeys,
+manage the lead-intake credential — OWNER/ADMIN only, like `ORGANIZATION_MANAGE`). No separate
+`CUSTOMER_VIEW` permission — Customer 360 read access reuses `JOURNEY_VIEW`.
+
+### APIs
+
+`GET/POST/PUT /api/organizations/{id}/journeys[/{journeyId}][/enabled]`,
+`GET /api/organizations/{id}/journeys/executions[/{executionId}][/attempts]`,
+`DELETE /api/organizations/{id}/journeys/executions/{executionId}` (cancel),
+`GET/POST/DELETE /api/organizations/{id}/lead-intake`,
+`GET /api/organizations/{id}/customers[/{customerId}]`,
+public `POST /api/public/lead-intake`.
+
+### Frontend
+
+Journeys (list, a simple ordered-step-list builder — never a drag-and-drop canvas), Journey
+Executions (list + detail showing exactly which channel was selected and why, or why it was
+skipped), Customers (Customer 360: channels, leads, journeys), and a new "Generic Lead Intake" tab
+in Organization Settings. Channel warnings (e.g. "WhatsApp is not connected yet") are shown in the
+builder for guidance only — the backend (`CustomerJourneyService`) remains the sole authority.
+
+### Database
+
+New migration `V31__create_customer_360_and_journey_schema.sql` — purely additive: one nullable
+`customer_id` column added to the existing `leads` table, plus six new tables (`customers`,
+`customer_channel_identities`, `customer_journeys`, `journey_steps`, `journey_executions`,
+`journey_action_attempts`, `lead_intake_credentials`). V1–V30 are never modified.
+
+### Known V1 limitations (documented honestly)
+
+- Voice inbound customer-reply cancellation is not wired (WhatsApp/Instagram are) — Voice's
+  real-time streaming pipeline has no equivalent single choke point yet.
+- `CONDITION` steps are a reserved marker for V1 (always pass through) — no conditional-branching
+  expression language is implemented.
+- A process crash between an execution being claimed (`PROCESSING`) and its next state being
+  persisted leaves that row stuck, requiring manual recovery — no automated "stuck processing"
+  sweep exists in V1.
+- Customer 360 does not yet embed a customer's full conversation/appointment history directly (no
+  `customerId` column exists on `Conversation`/`Appointment`) — leads and journey executions are
+  shown; conversations/appointments are a documented next-phase enhancement.
+- The generic lead intake's `metadata` field is accepted by the request shape but not yet
+  persisted anywhere beyond being folded into the lead's `source` text.
+
 ## Request correlation IDs
 
 Every request is assigned an id, echoed on the `X-Request-Id` response header and included as `requestId` in every JSON error body. A client-supplied `X-Request-Id` request header is preserved if present and well-formed; otherwise one is generated. Include this value when reporting an issue — it appears on every log line for that request (structured JSON logs on `prod` carry it as a top-level `requestId` field; the local console pattern inlines it as `[reqId=...]`), so a specific failing request can be found in logs from that one header alone.

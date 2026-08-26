@@ -1,5 +1,7 @@
 package com.aiagent.platform.whatsapp;
 
+import com.aiagent.platform.conversation.ConversationChannel;
+import com.aiagent.platform.journey.JourneyResponseListener;
 import java.nio.charset.StandardCharsets;
 import java.security.InvalidKeyException;
 import java.security.MessageDigest;
@@ -54,6 +56,7 @@ public class WhatsAppWebhookService {
     private final ChannelAgentRouter channelAgentRouter;
     private final WhatsAppChatService whatsAppChatService;
     private final WhatsAppProvider whatsAppProvider;
+    private final JourneyResponseListener journeyResponseListener;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
 
@@ -64,6 +67,7 @@ public class WhatsAppWebhookService {
             ChannelAgentRouter channelAgentRouter,
             WhatsAppChatService whatsAppChatService,
             WhatsAppProvider whatsAppProvider,
+            JourneyResponseListener journeyResponseListener,
             ObjectMapper objectMapper,
             PlatformTransactionManager transactionManager) {
         this.verifyToken = verifyToken;
@@ -72,6 +76,7 @@ public class WhatsAppWebhookService {
         this.channelAgentRouter = channelAgentRouter;
         this.whatsAppChatService = whatsAppChatService;
         this.whatsAppProvider = whatsAppProvider;
+        this.journeyResponseListener = journeyResponseListener;
         this.objectMapper = objectMapper;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
@@ -128,6 +133,7 @@ public class WhatsAppWebhookService {
             return;
         }
         ChannelRoutingResult resolved = routing.get();
+        journeyResponseListener.onCustomerReplied(resolved.organizationId(), ConversationChannel.WHATSAPP, message.fromPhone());
 
         if (!message.isText()) {
             log.info("Unsupported WhatsApp message type={} organizationId={}", message.messageType(), resolved.organizationId());

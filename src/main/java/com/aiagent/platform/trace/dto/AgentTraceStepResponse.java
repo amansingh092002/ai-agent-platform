@@ -17,5 +17,7 @@ public record AgentTraceStepResponse(
         String model,
         String provider,
         String errorMessage,
-        Integer sequenceNumber) {
+        Integer sequenceNumber,
+        String modelTier,
+        String routeReason) {
 }

@@ -79,6 +79,15 @@ public class SecurityConfig {
     private static final String PUBLIC_HUBSPOT_CALLBACK_ENDPOINT = "/api/public/integrations/hubspot/callback";
 
     /**
+     * Meta redirects the customer's browser here directly after Instagram OAuth consent -- same
+     * reasoning as {@link #PUBLIC_GOOGLE_CALENDAR_CALLBACK_ENDPOINT}/{@link
+     * #PUBLIC_HUBSPOT_CALLBACK_ENDPOINT} (a classic server-redirect OAuth flow, unlike WhatsApp's
+     * Embedded Signup popup -- see {@code InstagramOAuthService}'s Javadoc for why Instagram uses
+     * this pattern instead). See {@code com.aiagent.platform.instagram.InstagramOAuthCallbackController}.
+     */
+    private static final String PUBLIC_INSTAGRAM_OAUTH_CALLBACK_ENDPOINT = "/api/public/integrations/instagram/callback";
+
+    /**
      * Stripe's servers call this directly -- no JWT is available on this request, so it must be
      * public. Never unverified: {@code StripeWebhookService} rejects any payload whose {@code
      * Stripe-Signature} header doesn't verify against {@code STRIPE_WEBHOOK_SECRET} before it is
@@ -104,6 +113,24 @@ public class SecurityConfig {
      * anything in it -- see {@code VoiceWebhookController}'s Javadoc.
      */
     private static final String PUBLIC_VOICE_WEBHOOK_ENDPOINT = "/api/public/voice/*";
+
+    /**
+     * Meta's servers call both of these directly -- no JWT is available on either request, so
+     * both must be public. Same verification/signature mechanism as {@link
+     * #PUBLIC_WHATSAPP_WEBHOOK_ENDPOINT} (they share the same underlying Meta webhooks
+     * infrastructure) -- see {@code InstagramWebhookController}'s Javadoc.
+     */
+    private static final String PUBLIC_INSTAGRAM_WEBHOOK_ENDPOINT = "/api/public/instagram/webhook";
+
+    /**
+     * Phase Q: the generic external lead intake endpoint (sections 18/19) -- necessarily public
+     * at the Spring Security layer since an external platform has no JWT for this application,
+     * but never unverified: {@code LeadIntakeService#intake} requires a valid {@code
+     * Authorization: Bearer <key>} matching an enabled {@code LeadIntakeCredential}'s digest
+     * before trusting anything in the request body, and that credential -- never the request
+     * itself -- is the only thing that determines which organization/agent a lead belongs to.
+     */
+    private static final String PUBLIC_LEAD_INTAKE_ENDPOINT = "/api/public/lead-intake";
 
     /**
      * Only the health group (which includes the {@code /liveness}/{@code /readiness} probe
@@ -252,6 +279,10 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, PUBLIC_STRIPE_WEBHOOK_ENDPOINT).permitAll()
                         .requestMatchers(HttpMethod.GET, PUBLIC_WHATSAPP_WEBHOOK_ENDPOINT).permitAll()
                         .requestMatchers(HttpMethod.POST, PUBLIC_WHATSAPP_WEBHOOK_ENDPOINT).permitAll()
+                        .requestMatchers(HttpMethod.GET, PUBLIC_INSTAGRAM_OAUTH_CALLBACK_ENDPOINT).permitAll()
+                        .requestMatchers(HttpMethod.GET, PUBLIC_INSTAGRAM_WEBHOOK_ENDPOINT).permitAll()
+                        .requestMatchers(HttpMethod.POST, PUBLIC_INSTAGRAM_WEBHOOK_ENDPOINT).permitAll()
+                        .requestMatchers(HttpMethod.POST, PUBLIC_LEAD_INTAKE_ENDPOINT).permitAll()
                         .requestMatchers(HttpMethod.POST, PUBLIC_VOICE_WEBHOOK_ENDPOINT).permitAll()
                         // Real-Time Voice V2's Twilio Media Stream WebSocket handshake is a GET
                         // (Upgrade) request -- never unverified: TwilioMediaStreamHandshakeInterceptor

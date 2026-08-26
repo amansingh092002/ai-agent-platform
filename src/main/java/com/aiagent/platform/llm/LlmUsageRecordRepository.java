@@ -122,6 +122,28 @@ public interface LlmUsageRecordRepository extends JpaRepository<LlmUsageRecord, 
             @Param("provider") LlmProviderType provider,
             @Param("model") String model);
 
+    /**
+     * Phase O's "AI cost" analytics -- grouped by provider/model with SEPARATE input/output token
+     * sums (unlike {@link #aggregateByProviderModel}'s combined {@code totalTokens}), because
+     * {@code LlmPricingService#estimateCostUsd} needs both separately. Returns one row per
+     * distinct provider/model actually used in range (typically a handful), never one row per
+     * raw usage record -- {@code OutcomeAnalyticsService} calls the pricing service once per
+     * returned row, never once per record.
+     */
+    @Query("select r.provider as provider, r.model as model, "
+            + "coalesce(sum(r.inputTokens), 0L) as sumInputTokens, coalesce(sum(r.outputTokens), 0L) as sumOutputTokens "
+            + "from LlmUsageRecord r "
+            + "where r.organizationId = :organizationId "
+            + "and (cast(:from as timestamp) is null or r.createdAt >= :from) "
+            + "and (cast(:to as timestamp) is null or r.createdAt <= :to) "
+            + "and (:agentId is null or r.agentId = :agentId) "
+            + "group by r.provider, r.model")
+    List<UsageCostInputsByProviderModelProjection> aggregateCostInputsByProviderModel(
+            @Param("organizationId") UUID organizationId,
+            @Param("from") LocalDateTime from,
+            @Param("to") LocalDateTime to,
+            @Param("agentId") UUID agentId);
+
     /** Same filter set as {@link #aggregate}, returning the matching raw records -- always paginated, never the full result set. */
     @Query("select r from LlmUsageRecord r "
             + "where r.organizationId = :organizationId "

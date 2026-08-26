@@ -65,7 +65,8 @@ class RealtimeVoiceConcurrencyTest {
 
         RealtimeVoiceOrchestrator orchestrator = new RealtimeVoiceOrchestrator(
                 sttProvider, ttsProvider, voiceChatService, realtimeAgentTurn, voiceSessionService, agentVoiceConfigRepository,
-                approvalRequestRepository, conversationMessageRepository, telephonyProvider, mock(TraceRecorder.class), false);
+                approvalRequestRepository, conversationMessageRepository, telephonyProvider, mock(TraceRecorder.class),
+                com.aiagent.platform.guardrail.GuardrailTestSupport.noopEngine(), false);
 
         List<RealtimeSessionContext> contexts = new ArrayList<>();
         List<RealtimeAudioTransport> transports = new ArrayList<>();

@@ -7,6 +7,10 @@ import com.aiagent.platform.agent.AgentRepository;
 import com.aiagent.platform.agent.AgentStatus;
 import com.aiagent.platform.approval.ApprovalService;
 import com.aiagent.platform.conversation.dto.ChatState;
+import com.aiagent.platform.guardrail.GuardrailContext;
+import com.aiagent.platform.guardrail.GuardrailEngine;
+import com.aiagent.platform.guardrail.PolicyDecision;
+import com.aiagent.platform.guardrail.PolicyDecisionAction;
 import com.aiagent.platform.llm.LlmCompletionResponse;
 import com.aiagent.platform.llm.LlmMessage;
 import com.aiagent.platform.llm.LlmMessageRole;
@@ -16,6 +20,7 @@ import com.aiagent.platform.trace.AgentTraceExecutionType;
 import com.aiagent.platform.trace.AgentTraceStatus;
 import com.aiagent.platform.trace.TraceRecorder;
 import com.aiagent.platform.trace.TraceStepType;
+import com.aiagent.platform.voice.PendingTransferRegistry;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -82,6 +87,8 @@ public class ChatService {
     private final ApprovalService approvalService;
     private final ConversationContextBuilder contextBuilder;
     private final TraceRecorder traceRecorder;
+    private final GuardrailEngine guardrailEngine;
+    private final PendingTransferRegistry pendingTransferRegistry;
     private final TransactionTemplate transactionTemplate;
 
     public ChatService(
@@ -92,6 +99,8 @@ public class ChatService {
             ApprovalService approvalService,
             ConversationContextBuilder contextBuilder,
             TraceRecorder traceRecorder,
+            GuardrailEngine guardrailEngine,
+            PendingTransferRegistry pendingTransferRegistry,
             PlatformTransactionManager transactionManager) {
         this.agentRepository = agentRepository;
         this.conversationRepository = conversationRepository;
@@ -100,6 +109,8 @@ public class ChatService {
         this.approvalService = approvalService;
         this.contextBuilder = contextBuilder;
         this.traceRecorder = traceRecorder;
+        this.guardrailEngine = guardrailEngine;
+        this.pendingTransferRegistry = pendingTransferRegistry;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
@@ -122,11 +133,35 @@ public class ChatService {
      */
     public ChatResult sendMessage(UUID agentId, UUID conversationId, String userMessageContent, boolean dryRun) {
         PreparedChat prepared = transactionTemplate.execute(status -> prepare(agentId, conversationId));
+        UUID organizationId = prepared.agent().getOrganizationId();
+        ConversationChannel channel = prepared.conversation().getChannel();
+        UUID convId = prepared.conversation().getId();
 
         UUID traceId = traceRecorder.startTrace(
-                prepared.agent().getOrganizationId(), agentId, prepared.conversation().getId(), prepared.conversation().getChannel(),
-                dryRun ? AgentTraceExecutionType.EVALUATION : AgentTraceExecutionType.CHAT, null);
+                organizationId, agentId, convId, channel, dryRun ? AgentTraceExecutionType.EVALUATION : AgentTraceExecutionType.CHAT, null);
         traceRecorder.recordStep(traceId, TraceStepType.REQUEST, "user_message", true, 0, userMessageContent, null, null);
+
+        // Phase M: checked BEFORE the LLM is ever called -- see GuardrailEngine#evaluateInput's
+        // Javadoc on why a BLOCK_AND_RESPOND/ESCALATE decision here skips the LLM entirely (no
+        // cost, no delay, and the model's own judgment is never consulted for a deterministic
+        // safety decision).
+        PolicyDecision inputDecision = guardrailEngine.evaluateInput(
+                GuardrailContext.forInput(organizationId, agentId, channel, convId, dryRun, userMessageContent));
+        if (inputDecision.flagged()) {
+            traceRecorder.recordStep(traceId, TraceStepType.GUARDRAIL, inputDecision.reasonCode(), true, 0, userMessageContent, "flagged", null);
+        }
+        if (inputDecision.action() == PolicyDecisionAction.BLOCK_AND_RESPOND
+                || inputDecision.action() == PolicyDecisionAction.ESCALATE) {
+            traceRecorder.recordStep(traceId, TraceStepType.GUARDRAIL, inputDecision.reasonCode(), false, 0, userMessageContent, inputDecision.safeMessage(), null);
+            if (inputDecision.action() == PolicyDecisionAction.ESCALATE && channel == ConversationChannel.VOICE) {
+                pendingTransferRegistry.requestTransfer(convId, inputDecision.reasonCode());
+            }
+            ConversationMessage safeAssistantMessage = transactionTemplate.execute(
+                    status -> persistBoth(convId, userMessageContent, safeResponse(inputDecision.safeMessage())));
+            traceRecorder.recordStep(traceId, TraceStepType.FINAL_RESPONSE, "assistant_message", true, 0, null, inputDecision.safeMessage(), null);
+            traceRecorder.finalizeTrace(traceId, AgentTraceStatus.COMPLETED, null, null);
+            return ChatResult.completed(convId, safeAssistantMessage, traceId);
+        }
 
         List<LlmMessage> messages = new ArrayList<>(prepared.history());
         messages.add(new LlmMessage(LlmMessageRole.USER, userMessageContent));
@@ -157,17 +192,56 @@ public class ChatService {
             // approval (see ApprovalService), using the exact same persistAssistantMessage this
             // class uses for its own normal completions.
             transactionTemplate.executeWithoutResult(
-                    status -> persistUserMessage(prepared.conversation().getId(), userMessageContent));
+                    status -> persistUserMessage(convId, userMessageContent));
             traceRecorder.finalizeTrace(traceId, AgentTraceStatus.APPROVAL_PAUSED, null, null);
-            return ChatResult.approvalRequired(prepared.conversation().getId(), approvalId, APPROVAL_PENDING_MESSAGE, traceId);
+            return ChatResult.approvalRequired(convId, approvalId, APPROVAL_PENDING_MESSAGE, traceId);
         }
 
+        LlmCompletionResponse finalResponse = applyOutputGuardrail(traceId, organizationId, agentId, channel, convId, dryRun, runtimeResult.response());
+
         ConversationMessage assistantMessage = transactionTemplate.execute(
-                status -> persistBoth(prepared.conversation().getId(), userMessageContent, runtimeResult.response()));
-        traceRecorder.recordStep(traceId, TraceStepType.FINAL_RESPONSE, "assistant_message", true, 0, null, runtimeResult.response().text(), null);
+                status -> persistBoth(convId, userMessageContent, finalResponse));
+        traceRecorder.recordStep(traceId, TraceStepType.FINAL_RESPONSE, "assistant_message", true, 0, null, finalResponse.text(), null);
         traceRecorder.finalizeTrace(traceId, AgentTraceStatus.COMPLETED, null, null);
 
-        return ChatResult.completed(prepared.conversation().getId(), assistantMessage, traceId);
+        return ChatResult.completed(convId, assistantMessage, traceId);
+    }
+
+    /**
+     * Checked AFTER the LLM produced a completed response, BEFORE it is persisted/returned -- see
+     * {@link GuardrailEngine#evaluateOutput}'s Javadoc. {@code ESCALATE} here is treated the same
+     * as {@code BLOCK_AND_RESPOND} (the original text is never exposed; there is no safe way to
+     * "escalate" content that has already been fully generated other than replacing it and
+     * handing off).
+     */
+    private LlmCompletionResponse applyOutputGuardrail(
+            UUID traceId, UUID organizationId, UUID agentId, ConversationChannel channel, UUID conversationId, boolean dryRun, LlmCompletionResponse response) {
+        PolicyDecision outputDecision = guardrailEngine.evaluateOutput(
+                GuardrailContext.forOutput(organizationId, agentId, channel, conversationId, dryRun, response.text()));
+        if (outputDecision.isAllow()) {
+            return response;
+        }
+        traceRecorder.recordStep(traceId, TraceStepType.GUARDRAIL, outputDecision.reasonCode(),
+                outputDecision.action() == PolicyDecisionAction.REDACT, 0, response.text(),
+                outputDecision.redactedText() != null ? outputDecision.redactedText() : outputDecision.safeMessage(), null);
+
+        if (outputDecision.action() == PolicyDecisionAction.REDACT) {
+            return withText(response, outputDecision.redactedText());
+        }
+        if (outputDecision.action() == PolicyDecisionAction.ESCALATE && channel == ConversationChannel.VOICE) {
+            pendingTransferRegistry.requestTransfer(conversationId, outputDecision.reasonCode());
+        }
+        return safeResponse(outputDecision.safeMessage());
+    }
+
+    private LlmCompletionResponse withText(LlmCompletionResponse response, String newText) {
+        return new LlmCompletionResponse(
+                newText, response.provider(), response.model(), response.inputTokens(), response.outputTokens(), response.totalTokens(),
+                response.metadata(), response.toolCalls());
+    }
+
+    private LlmCompletionResponse safeResponse(String text) {
+        return new LlmCompletionResponse(text, null, null, 0, 0, 0, java.util.Map.of());
     }
 
     private long elapsedMillis(long startNanos) {

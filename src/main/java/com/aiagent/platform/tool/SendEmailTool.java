@@ -1,5 +1,9 @@
 package com.aiagent.platform.tool;
 
+import com.aiagent.platform.analytics.OutcomeEventService;
+import com.aiagent.platform.analytics.OutcomeSourceType;
+import com.aiagent.platform.analytics.OutcomeStatus;
+import com.aiagent.platform.analytics.OutcomeType;
 import com.aiagent.platform.email.EmailMessage;
 import com.aiagent.platform.email.EmailProvider;
 import com.aiagent.platform.email.EmailSendResult;
@@ -48,16 +52,19 @@ public class SendEmailTool implements Tool {
 
     private final EmailProvider emailProvider;
     private final ObjectMapper objectMapper;
+    private final OutcomeEventService outcomeEventService;
     private final int maxSubjectLength;
     private final int maxBodyLength;
 
     public SendEmailTool(
             EmailProvider emailProvider,
             ObjectMapper objectMapper,
+            OutcomeEventService outcomeEventService,
             @Value("${app.email.max-subject-length:200}") int maxSubjectLength,
             @Value("${app.email.max-body-length:5000}") int maxBodyLength) {
         this.emailProvider = emailProvider;
         this.objectMapper = objectMapper;
+        this.outcomeEventService = outcomeEventService;
         this.maxSubjectLength = maxSubjectLength;
         this.maxBodyLength = maxBodyLength;
     }
@@ -115,6 +122,13 @@ public class SendEmailTool implements Tool {
             if (!result.success()) {
                 return ToolExecutionOutcome.failure(result.errorMessage());
             }
+            // sourceId=conversationId, since no persisted "sent email" entity exists with its own
+            // id -- this means at most ONE EMAIL_SENT outcome is ever counted per conversation in
+            // V1 (see the idempotency constraint on outcome_events); documented as a known
+            // limitation rather than fabricating a per-send identifier.
+            outcomeEventService.record(
+                    context.organizationId(), context.agentId(), context.conversationId(), OutcomeType.EMAIL_SENT, OutcomeStatus.SUCCESS,
+                    OutcomeSourceType.CONVERSATION, context.conversationId(), null);
             String resultJson = objectMapper.writeValueAsString(Map.of("sent", true));
             return ToolExecutionOutcome.success(resultJson);
         } catch (RuntimeException ex) {

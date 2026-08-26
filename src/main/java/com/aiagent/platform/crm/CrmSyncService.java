@@ -1,5 +1,9 @@
 package com.aiagent.platform.crm;
 
+import com.aiagent.platform.analytics.OutcomeEventService;
+import com.aiagent.platform.analytics.OutcomeSourceType;
+import com.aiagent.platform.analytics.OutcomeStatus;
+import com.aiagent.platform.analytics.OutcomeType;
 import com.aiagent.platform.lead.Lead;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -38,11 +42,14 @@ public class CrmSyncService {
     private final OrganizationCrmConnectionRepository connectionRepository;
     private final LeadExternalMappingRepository mappingRepository;
     private final List<CrmProvider> providers;
+    private final OutcomeEventService outcomeEventService;
 
     public CrmSyncService(
             OrganizationCrmConnectionRepository connectionRepository,
             LeadExternalMappingRepository mappingRepository,
-            List<CrmProvider> providers) {
+            List<CrmProvider> providers,
+            OutcomeEventService outcomeEventService) {
+        this.outcomeEventService = outcomeEventService;
         this.connectionRepository = connectionRepository;
         this.mappingRepository = mappingRepository;
         this.providers = providers;
@@ -125,6 +132,15 @@ public class CrmSyncService {
                     .orElseThrow(() -> new IllegalStateException("CRM mapping insert conflicted but no row could be found"));
             applyResult(winner, result);
             mappingRepository.save(winner);
+        }
+
+        // Idempotent per lead (see outcome_events' uniqueness constraint) -- tracks "was this lead
+        // EVER successfully synced," not one row per sync attempt; a later re-sync of an
+        // already-synced lead is a no-op here, which is the correct business meaning.
+        if (result.success()) {
+            outcomeEventService.record(
+                    lead.getOrganizationId(), lead.getAgentId(), lead.getConversationId(), OutcomeType.CRM_SYNCED, OutcomeStatus.SUCCESS,
+                    OutcomeSourceType.LEAD, lead.getId(), null);
         }
     }
 

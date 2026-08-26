@@ -16,4 +16,12 @@ public interface AppointmentRepository extends JpaRepository<Appointment, UUID> 
     @Query("select case when count(a) > 0 then true else false end from Appointment a "
             + "where a.agentId = :agentId and a.status = 'BOOKED' and a.startTime < :endTime and a.endTime > :startTime")
     boolean existsOverlapping(@Param("agentId") UUID agentId, @Param("startTime") Instant startTime, @Param("endTime") Instant endTime);
+
+    /** Prefer this over plain {@code findById} + an assumed organization check: scoping is enforced by the query itself (Phase O). */
+    java.util.Optional<Appointment> findByIdAndOrganizationId(UUID id, UUID organizationId);
+
+    /** Dashboard listing/drill-down (Phase O) -- {@code agentId} is an optional filter, matching {@code LeadRepository}'s identical convention. */
+    List<Appointment> findByOrganizationIdOrderByCreatedAtDesc(UUID organizationId);
+
+    List<Appointment> findByOrganizationIdAndAgentIdOrderByCreatedAtDesc(UUID organizationId, UUID agentId);
 }

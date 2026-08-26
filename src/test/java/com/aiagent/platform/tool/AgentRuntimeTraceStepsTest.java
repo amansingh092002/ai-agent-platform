@@ -64,8 +64,9 @@ class AgentRuntimeTraceStepsTest {
     private AgentRuntime runtime() {
         ToolRegistry toolRegistry = new ToolRegistry(List.of(fakeTool("check_availability")));
         ToolPolicyEngine toolPolicyEngine = new ToolPolicyEngine(toolRegistry, agentToolRepository);
-        ToolCallResolver resolver = new ToolCallResolver(toolRegistry, toolExecutor, toolPolicyEngine, agentToolRepository, 5, 5);
-        return new AgentRuntime(llmUsageGuard, resolver);
+        ToolCallResolver resolver = new ToolCallResolver(
+                toolRegistry, toolExecutor, toolPolicyEngine, agentToolRepository, com.aiagent.platform.guardrail.GuardrailTestSupport.noopEngine(), 5, 5);
+        return new AgentRuntime(llmUsageGuard, resolver, com.aiagent.platform.router.ModelRouterTestSupport.fixedModeOnlyRouter());
     }
 
     private Tool fakeTool(String name) {
@@ -91,7 +92,7 @@ class AgentRuntimeTraceStepsTest {
     void aPlainTextCompletionProducesExactlyOneLlmCallStep() {
         LlmCompletionResponse response =
                 new LlmCompletionResponse("Hello!", LlmProviderType.ANTHROPIC, "claude-sonnet-5", 40, 10, 50, Map.of());
-        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList())).thenReturn(response);
+        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList(), any())).thenReturn(response);
 
         AgentRuntimeResult result = runtime().execute(
                 agent, conversation, List.of(new LlmMessage(LlmMessageRole.USER, "hi")), null, null);
@@ -122,7 +123,7 @@ class AgentRuntimeTraceStepsTest {
                 List.of(new com.aiagent.platform.llm.ToolCall("call_1", "check_availability", "{}")));
         LlmCompletionResponse finalResponse =
                 new LlmCompletionResponse("Yes, available!", LlmProviderType.ANTHROPIC, "claude-sonnet-5", 45, 12, 57, Map.of());
-        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList()))
+        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList(), any()))
                 .thenReturn(toolUseResponse)
                 .thenReturn(finalResponse);
         when(toolExecutor.execute(any(), any()))
@@ -141,7 +142,7 @@ class AgentRuntimeTraceStepsTest {
 
     @Test
     void aProviderFailureStillRecordsAFailedLlmCallStepBeforeRethrowing() {
-        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList()))
+        when(llmUsageGuard.executeCompletion(any(), any(), anyList(), any(), any(), anyList(), any()))
                 .thenThrow(new RuntimeException("provider unreachable"));
 
         assertThatThrownBy(() -> runtime().execute(agent, conversation, List.of(new LlmMessage(LlmMessageRole.USER, "hi")), null, null))

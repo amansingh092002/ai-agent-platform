@@ -16,9 +16,12 @@ app:
     # "prod" profile below never falls back to it (or anything else) if unset.
     secret: ${AI_AGENT_PLATFORM_JWT_SECRET:45fbwLN6kCFypDcUCriMslpHHJGiUUkR5eAsd4Y3wC0=}
   cors:
-    # Comma-separated browser origins allowed to call this API. Defaults to Vite's default local
-    # dev port only.
-    allowed-origins: ${APP_CORS_ALLOWED_ORIGINS:http://localhost:5173}
+    # Comma-separated browser origins allowed to call this API. Vite falls back to 5174, 5175, ...
+    # when 5173 is already bound by another running dev server (a stray instance from an earlier
+    # session, another checkout, etc.) -- these extra local ports are listed so that doesn't
+    # produce a CORS error; none of this affects the "prod" profile, which requires
+    # APP_CORS_ALLOWED_ORIGINS to be set explicitly with no fallback.
+    allowed-origins: ${APP_CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:5174,http://localhost:5175,http://localhost:5176}
   frontend-url: ${APP_FRONTEND_URL:http://localhost:5173}
   widget:
     # Where the standalone embeddable widget dev server serves widget.js from locally -- see

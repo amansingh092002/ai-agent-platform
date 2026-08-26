@@ -57,7 +57,7 @@ class WhatsAppToolIntegrationTest {
         ToolExecutionContext context = whatsAppContext("15551234567");
         when(memoryService.saveMemory(any(), any(), any(), any(), any(), any()))
                 .thenReturn(new MemoryUpsertResult(fakeMemory(MemoryType.PREFERENCE, "budget", "80 lakh"), true, null));
-        SaveMemoryTool tool = new SaveMemoryTool(memoryService, objectMapper);
+        SaveMemoryTool tool = new SaveMemoryTool(memoryService, com.aiagent.platform.guardrail.GuardrailTestSupport.noopEngine(), objectMapper);
         var arguments = objectMapper.readTree("{\"memoryType\":\"PREFERENCE\",\"key\":\"budget\",\"value\":\"80 lakh\"}");
 
         ToolExecutionOutcome outcome = tool.execute(arguments, context);
@@ -75,7 +75,7 @@ class WhatsAppToolIntegrationTest {
         ToolExecutionContext context = webContext();
         when(memoryService.saveMemory(any(), any(), any(), any(), any(), any()))
                 .thenReturn(new MemoryUpsertResult(fakeMemory(MemoryType.PREFERENCE, "budget", "80 lakh"), true, null));
-        SaveMemoryTool tool = new SaveMemoryTool(memoryService, objectMapper);
+        SaveMemoryTool tool = new SaveMemoryTool(memoryService, com.aiagent.platform.guardrail.GuardrailTestSupport.noopEngine(), objectMapper);
         var arguments = objectMapper.readTree("{\"memoryType\":\"PREFERENCE\",\"key\":\"budget\",\"value\":\"80 lakh\"}");
 
         tool.execute(arguments, context);
@@ -108,7 +108,7 @@ class WhatsAppToolIntegrationTest {
         ToolExecutionContext context = whatsAppContext("15551234567");
         when(memoryService.saveMemory(any(), any(), any(), any(), any(), any()))
                 .thenReturn(new MemoryUpsertResult(fakeMemory(MemoryType.PREFERENCE, "k", "v"), true, null));
-        SaveMemoryTool tool = new SaveMemoryTool(memoryService, objectMapper);
+        SaveMemoryTool tool = new SaveMemoryTool(memoryService, com.aiagent.platform.guardrail.GuardrailTestSupport.noopEngine(), objectMapper);
         // A forged "visitorId"/"phone" field in the model-supplied arguments must be ignored entirely.
         var arguments = objectMapper.readTree(
                 "{\"memoryType\":\"PREFERENCE\",\"key\":\"k\",\"value\":\"v\",\"visitorId\":\"whatsapp:9999999999\",\"phone\":\"9999999999\"}");

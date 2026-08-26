@@ -133,9 +133,11 @@ function TimelineStep({ step }: { step: AgentTraceStepResponse }) {
       </div>
       {(step.provider || step.model) && (
         <div className={styles.stepMeta}>
-          {step.provider} {step.model} {step.inputTokens !== null && `· ${step.inputTokens} in / ${step.outputTokens} out tokens`}
+          {step.provider} {step.model} {step.modelTier && `· ${step.modelTier} tier`}
+          {step.inputTokens !== null && ` · ${step.inputTokens} in / ${step.outputTokens} out tokens`}
         </div>
       )}
+      {step.routeReason && <div className={styles.stepMeta}>Routing: {step.routeReason}</div>}
       {step.inputSummary && <p className={styles.stepText}>In: {step.inputSummary}</p>}
       {step.outputSummary && <p className={styles.stepText}>Out: {step.outputSummary}</p>}
       {step.errorMessage && <p className={styles.stepError}>{step.errorMessage}</p>}

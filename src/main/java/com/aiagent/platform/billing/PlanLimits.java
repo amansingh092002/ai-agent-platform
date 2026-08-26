@@ -1,5 +1,9 @@
 package com.aiagent.platform.billing;
 
+import com.aiagent.platform.router.ModelTier;
+import java.util.Set;
+import org.springframework.boot.context.properties.bind.DefaultValue;
+
 /**
  * One plan's complete set of usage/feature/capability limits -- the single place these numbers
  * live (see {@code BillingPlansProperties}, which binds one of these per {@link BillingPlan} from
@@ -31,7 +35,13 @@ public record PlanLimits(
         boolean widgetEnabled,
         boolean whatsappEnabled,
         boolean voiceEnabled,
-        long maxVoiceMinutesPerMonth) {
+        long maxVoiceMinutesPerMonth,
+        /** Phase P: gates {@code InstagramConnectionService#connect} -- defaults to {@code false} when a plan config omits it (a deliberately conservative default, matching every other boolean capability flag here). */
+        @DefaultValue("false") boolean instagramEnabled,
+        /** Phase Q: gates creating/enabling a {@code CustomerJourney} -- defaults to {@code false}, matching every other boolean capability flag here. */
+        @DefaultValue("false") boolean journeyAutomationEnabled,
+        /** Phase N: which {@link ModelTier}s an agent on this plan's {@code AUTO} model routing may select -- see {@code ModelRoutingPolicy}'s Javadoc. Defaults to FAST-only when a plan config omits it entirely, a deliberately conservative default (never silently grants PREMIUM access) -- see {@code BillingPlansProperties}. Has no effect on {@code FIXED}-mode agents, which are never gated by plan tier. */
+        @DefaultValue("FAST") Set<ModelTier> allowedModelTiers) {
 
     public long monthlyTokenLimit() {
         return monthlyInputTokenLimit + monthlyOutputTokenLimit;
@@ -46,6 +56,8 @@ public record PlanLimits(
             case WIDGET -> widgetEnabled;
             case WHATSAPP -> whatsappEnabled;
             case VOICE -> voiceEnabled;
+            case INSTAGRAM -> instagramEnabled;
+            case JOURNEY_AUTOMATION -> journeyAutomationEnabled;
         };
     }
 }

@@ -17,6 +17,9 @@ export interface AgentResponse {
   status: AgentStatus
   createdAt: string
   updatedAt: string
+  modelRoutingMode: string
+  preferredModelTier: string | null
+  maxModelTier: string | null
 }
 
 export interface CreateAgentRequest {

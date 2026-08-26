@@ -133,6 +133,8 @@ public class TraceRecorder {
                     step.setOutputTokens(record.outputTokens());
                     step.setModel(record.model());
                     step.setProvider(record.provider() == null ? null : record.provider().name());
+                    step.setModelTier(record.modelTier());
+                    step.setRouteReason(record.routeReason());
                     step.setErrorMessage(redactor.redactAndTruncate(record.errorMessage()));
                     step.setSequenceNumber(sequence++);
                     step.setCreatedAt(LocalDateTime.now());

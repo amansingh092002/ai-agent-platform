@@ -13,5 +13,7 @@ package com.aiagent.platform.conversation;
 public enum ConversationChannel {
     WEB,
     WHATSAPP,
-    VOICE
+    VOICE,
+    /** Phase P: an Instagram DM conversation -- see {@code InstagramChatService}, which mirrors {@code WhatsAppChatService}'s stable-visitor-id-lookup pattern exactly, keyed by the sender's Instagram-scoped user id instead of a phone number. */
+    INSTAGRAM
 }

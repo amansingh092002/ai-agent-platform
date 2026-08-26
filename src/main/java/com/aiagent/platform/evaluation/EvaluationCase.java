@@ -1,8 +1,11 @@
 package com.aiagent.platform.evaluation;
 
 import com.aiagent.platform.common.persistence.BaseAuditableEntity;
+import com.aiagent.platform.router.ModelTier;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -68,6 +71,11 @@ public class EvaluationCase extends BaseAuditableEntity {
     /** If true, this case passes only if the turn actually paused for human approval (see {@code AgentRuntimeResult#isPendingApproval()}). */
     @Column(name = "require_approval", nullable = false)
     private boolean requireApproval = false;
+
+    /** Phase N: which {@link ModelTier} an AUTO-mode agent's router was expected to select for this case's turn -- see {@code EvaluationScorer}, which checks it against the linked trace's recorded LLM_CALL step(s). {@code null} means "no assertion" (the default, and the only meaningful value for a FIXED-mode agent, where tier is purely observational). */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "expected_model_tier", length = 20)
+    private ModelTier expectedModelTier;
 
     @Column(name = "enabled", nullable = false)
     private boolean enabled = true;
@@ -158,6 +166,14 @@ public class EvaluationCase extends BaseAuditableEntity {
 
     public void setRequireApproval(boolean requireApproval) {
         this.requireApproval = requireApproval;
+    }
+
+    public ModelTier getExpectedModelTier() {
+        return expectedModelTier;
+    }
+
+    public void setExpectedModelTier(ModelTier expectedModelTier) {
+        this.expectedModelTier = expectedModelTier;
     }
 
     public boolean isEnabled() {

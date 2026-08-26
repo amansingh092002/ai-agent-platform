@@ -12,8 +12,11 @@ import { CalendarIntegrationTab } from './CalendarIntegrationTab'
 import { CrmIntegrationTab } from './CrmIntegrationTab'
 import { EmailIntegrationTab } from './EmailIntegrationTab'
 import { WhatsAppIntegrationTab } from './WhatsAppIntegrationTab'
+import { InstagramIntegrationTab } from './InstagramIntegrationTab'
 import { VoiceIntegrationTab } from './VoiceIntegrationTab'
+import { LeadIntakeTab } from './LeadIntakeTab'
 import { BillingTab } from './BillingTab'
+import { GuardrailsTab } from './GuardrailsTab'
 
 const TABS = [
   { key: 'general', label: 'General' },
@@ -21,6 +24,7 @@ const TABS = [
   { key: 'quota', label: 'Quota' },
   { key: 'billing', label: 'Billing' },
   { key: 'integrations', label: 'Integrations' },
+  { key: 'guardrails', label: 'Guardrails' },
 ]
 
 export function OrganizationSettingsPage() {
@@ -32,7 +36,7 @@ export function OrganizationSettingsPage() {
   // after the redirect. Stripe Checkout redirects back with ?checkout=success|cancel -- same
   // reasoning, landing on the Billing tab instead.
   const [activeTab, setActiveTab] = useState(
-    searchParams.has('googleCalendar') || searchParams.has('crm')
+    searchParams.has('googleCalendar') || searchParams.has('crm') || searchParams.has('instagram')
       ? 'integrations'
       : searchParams.has('checkout')
         ? 'billing'
@@ -64,9 +68,12 @@ export function OrganizationSettingsPage() {
           <CrmIntegrationTab organizationId={organization.id} canManage={canManage} />
           <EmailIntegrationTab organizationId={organization.id} />
           <WhatsAppIntegrationTab organizationId={organization.id} canManage={canManage} />
+          <InstagramIntegrationTab organizationId={organization.id} canManage={canManage} />
           <VoiceIntegrationTab organizationId={organization.id} canManage={canManage} />
+          <LeadIntakeTab organizationId={organization.id} canManage={canManage} />
         </>
       )}
+      {activeTab === 'guardrails' && <GuardrailsTab organizationId={organization.id} canManage={canManage} />}
     </div>
   )
 }

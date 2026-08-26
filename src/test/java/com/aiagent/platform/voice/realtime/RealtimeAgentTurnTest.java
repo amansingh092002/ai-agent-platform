@@ -150,13 +150,14 @@ class RealtimeAgentTurnTest {
 
     private RealtimeAgentTurn turn(List<Consumer<StreamingLlmProvider.StreamingLlmListener>> scripts) {
         ToolPolicyEngine toolPolicyEngine = new ToolPolicyEngine(toolRegistry, agentToolRepository);
-        ToolCallResolver toolCallResolver = new ToolCallResolver(toolRegistry, toolExecutor, toolPolicyEngine, agentToolRepository, 5, 5);
+        ToolCallResolver toolCallResolver = new ToolCallResolver(toolRegistry, toolExecutor, toolPolicyEngine, agentToolRepository, com.aiagent.platform.guardrail.GuardrailTestSupport.noopEngine(), 5, 5);
         PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
         when(transactionManager.getTransaction(any(TransactionDefinition.class))).thenAnswer(invocation -> new SimpleTransactionStatus());
         ScriptedStreamingLlmProvider provider = new ScriptedStreamingLlmProvider(scripts);
         return new RealtimeAgentTurn(
                 agentRepository, conversationRepository, conversationMessageRepository, contextBuilder, toolCallResolver,
-                approvalService, llmUsageGuard, pendingTransferRegistry, List.of(provider), transactionManager);
+                approvalService, llmUsageGuard, pendingTransferRegistry, List.of(provider),
+                com.aiagent.platform.router.ModelRouterTestSupport.fixedModeOnlyStreamingRouter(), transactionManager);
     }
 
     private RealtimeSessionContext context() {
@@ -327,12 +328,13 @@ class RealtimeAgentTurnTest {
     void noStreamingProviderRegisteredForTheAgentsConfiguredProviderRequestsFallback() {
         agent.setProvider(LlmProviderType.OPENAI); // only an ANTHROPIC-typed fake provider is registered below
         ToolPolicyEngine toolPolicyEngine = new ToolPolicyEngine(toolRegistry, agentToolRepository);
-        ToolCallResolver toolCallResolver = new ToolCallResolver(toolRegistry, toolExecutor, toolPolicyEngine, agentToolRepository, 5, 5);
+        ToolCallResolver toolCallResolver = new ToolCallResolver(toolRegistry, toolExecutor, toolPolicyEngine, agentToolRepository, com.aiagent.platform.guardrail.GuardrailTestSupport.noopEngine(), 5, 5);
         PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
         ScriptedStreamingLlmProvider onlyAnthropic = new ScriptedStreamingLlmProvider(List.of());
         RealtimeAgentTurn agentTurn = new RealtimeAgentTurn(
                 agentRepository, conversationRepository, conversationMessageRepository, contextBuilder, toolCallResolver,
-                approvalService, llmUsageGuard, pendingTransferRegistry, List.of(onlyAnthropic), transactionManager);
+                approvalService, llmUsageGuard, pendingTransferRegistry, List.of(onlyAnthropic),
+                com.aiagent.platform.router.ModelRouterTestSupport.fixedModeOnlyStreamingRouter(), transactionManager);
         RealtimeSessionContext context = context();
         int turnId = context.beginNewTurn();
 
@@ -425,11 +427,12 @@ class RealtimeAgentTurnTest {
             l.onComplete();
         }));
         ToolPolicyEngine toolPolicyEngine = new ToolPolicyEngine(toolRegistry, agentToolRepository);
-        ToolCallResolver toolCallResolver = new ToolCallResolver(toolRegistry, toolExecutor, toolPolicyEngine, agentToolRepository, 5, 5);
+        ToolCallResolver toolCallResolver = new ToolCallResolver(toolRegistry, toolExecutor, toolPolicyEngine, agentToolRepository, com.aiagent.platform.guardrail.GuardrailTestSupport.noopEngine(), 5, 5);
         PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
         RealtimeAgentTurn agentTurn = new RealtimeAgentTurn(
                 agentRepository, conversationRepository, conversationMessageRepository, contextBuilder, toolCallResolver,
-                approvalService, llmUsageGuard, pendingTransferRegistry, List.of(capturingProvider), transactionManager);
+                approvalService, llmUsageGuard, pendingTransferRegistry, List.of(capturingProvider),
+                com.aiagent.platform.router.ModelRouterTestSupport.fixedModeOnlyStreamingRouter(), transactionManager);
         RealtimeSessionContext context = context();
         int turnId = context.beginNewTurn();
 

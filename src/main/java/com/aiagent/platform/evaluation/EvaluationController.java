@@ -79,6 +79,7 @@ public class EvaluationController {
         newCase.setMaxTotalTokens(request.maxTotalTokens());
         newCase.setMaxEstimatedCostUsd(request.maxEstimatedCostUsd());
         newCase.setRequireApproval(request.requireApproval());
+        newCase.setExpectedModelTier(request.expectedModelTier());
         EvaluationCase saved = evaluationService.addCase(organizationId, datasetId, principal.getNumericId(), newCase);
         return ResponseEntity.ok(toCase(saved));
     }
@@ -127,7 +128,8 @@ public class EvaluationController {
         return new EvaluationCaseResponse(
                 evalCase.getId(), evalCase.getInput(), evalCase.getExpectedTool(), evalCase.getForbidTool(), evalCase.getExpectedAnswerHints(),
                 evalCase.getForbiddenAnswerHints(), evalCase.getMaxLatencyMs(), evalCase.getMaxTotalTokens(), evalCase.getMaxEstimatedCostUsd(),
-                evalCase.isRequireApproval(), evalCase.isEnabled());
+                evalCase.isRequireApproval(), evalCase.isEnabled(),
+                evalCase.getExpectedModelTier() == null ? null : evalCase.getExpectedModelTier().name());
     }
 
     private EvaluationRunResponse toRun(EvaluationRun run) {

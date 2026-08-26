@@ -44,6 +44,8 @@ export interface AgentTraceStepResponse {
   provider: string | null
   errorMessage: string | null
   sequenceNumber: number
+  modelTier: string | null
+  routeReason: string | null
 }
 
 export interface AgentTraceDetailResponse extends AgentTraceSummaryResponse {

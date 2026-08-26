@@ -1,6 +1,7 @@
 package com.aiagent.platform.tool;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 
 import com.aiagent.platform.voice.PendingTransferRegistry;
 import java.util.UUID;
@@ -19,7 +20,7 @@ class TransferToHumanToolTest {
     @Test
     void requestingATransferRegistersItForTheTrustedConversationId() {
         PendingTransferRegistry registry = new PendingTransferRegistry();
-        TransferToHumanTool tool = new TransferToHumanTool(registry, objectMapper);
+        TransferToHumanTool tool = new TransferToHumanTool(registry, objectMapper, mock(com.aiagent.platform.analytics.OutcomeEventService.class));
         UUID conversationId = UUID.randomUUID();
         var arguments = objectMapper.readTree("{\"reason\":\"customer asked for a human\"}");
 
@@ -32,7 +33,7 @@ class TransferToHumanToolTest {
     @Test
     void aMissingReasonStillRegistersAGenericTransferRequest() {
         PendingTransferRegistry registry = new PendingTransferRegistry();
-        TransferToHumanTool tool = new TransferToHumanTool(registry, objectMapper);
+        TransferToHumanTool tool = new TransferToHumanTool(registry, objectMapper, mock(com.aiagent.platform.analytics.OutcomeEventService.class));
         UUID conversationId = UUID.randomUUID();
         var arguments = objectMapper.readTree("{}");
 

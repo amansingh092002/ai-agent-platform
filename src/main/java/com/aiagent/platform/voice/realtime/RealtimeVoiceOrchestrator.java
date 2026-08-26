@@ -6,6 +6,10 @@ import com.aiagent.platform.approval.ApprovalStatus;
 import com.aiagent.platform.conversation.ConversationChannel;
 import com.aiagent.platform.conversation.ConversationMessageRepository;
 import com.aiagent.platform.conversation.ConversationMessageRole;
+import com.aiagent.platform.guardrail.GuardrailContext;
+import com.aiagent.platform.guardrail.GuardrailEngine;
+import com.aiagent.platform.guardrail.PolicyDecision;
+import com.aiagent.platform.guardrail.PolicyDecisionAction;
 import com.aiagent.platform.trace.AgentTraceExecutionType;
 import com.aiagent.platform.trace.AgentTraceStatus;
 import com.aiagent.platform.trace.TraceRecorder;
@@ -77,6 +81,7 @@ public class RealtimeVoiceOrchestrator {
     private final ConversationMessageRepository conversationMessageRepository;
     private final TelephonyProvider telephonyProvider;
     private final TraceRecorder traceRecorder;
+    private final GuardrailEngine guardrailEngine;
     private final boolean llmStreamingEnabled;
     private final ExecutorService turnExecutor = Executors.newVirtualThreadPerTaskExecutor();
     private final ScheduledExecutorService approvalPollScheduler = Executors.newSingleThreadScheduledExecutor(
@@ -93,6 +98,7 @@ public class RealtimeVoiceOrchestrator {
             ConversationMessageRepository conversationMessageRepository,
             TelephonyProvider telephonyProvider,
             TraceRecorder traceRecorder,
+            GuardrailEngine guardrailEngine,
             @Value("${app.voice.realtime.llm-streaming-enabled:false}") boolean llmStreamingEnabled) {
         this.sttProvider = sttProvider;
         this.ttsProvider = ttsProvider;
@@ -104,6 +110,7 @@ public class RealtimeVoiceOrchestrator {
         this.conversationMessageRepository = conversationMessageRepository;
         this.telephonyProvider = telephonyProvider;
         this.traceRecorder = traceRecorder;
+        this.guardrailEngine = guardrailEngine;
         this.llmStreamingEnabled = llmStreamingEnabled;
     }
 
@@ -252,12 +259,32 @@ public class RealtimeVoiceOrchestrator {
                 AgentTraceExecutionType.VOICE_TURN, null);
         traceRecorder.recordStep(traceId, TraceStepType.REQUEST, "voice_transcript", true, 0, transcript, null, null);
 
+        // Phase M: checked BEFORE realtimeAgentTurn.run -- see GuardrailEngine#evaluateInput's
+        // Javadoc. A BLOCK_AND_RESPOND is spoken via the SAME LiveTtsSession the streaming turn
+        // itself would have used, then the call continues normally (LISTENING); an ESCALATE skips
+        // straight to the EXISTING transfer flow (never a second handoff implementation) -- see
+        // handleTransfer, reached via RealtimeAgentTurnResult.transfer(...) exactly as if the
+        // model itself had called transfer_to_human.
+        PolicyDecision inputDecision = guardrailEngine.evaluateInput(
+                GuardrailContext.forInput(context.getOrganizationId(), context.getAgentId(), ConversationChannel.VOICE, context.getConversationId(), false, transcript));
         RealtimeAgentTurnResult result;
-        try {
-            result = realtimeAgentTurn.run(context, turnId, transcript, listener);
-        } catch (RuntimeException ex) {
-            log.error("Realtime streaming agent turn failed voiceSessionId={}", context.getVoiceSessionId(), ex);
-            result = RealtimeAgentTurnResult.failed(fallbackMessage(config));
+        if (inputDecision.action() == PolicyDecisionAction.ESCALATE) {
+            traceRecorder.recordStep(traceId, TraceStepType.GUARDRAIL, inputDecision.reasonCode(), false, 0, transcript, "escalated", null);
+            result = RealtimeAgentTurnResult.transfer(inputDecision.reasonCode());
+        } else if (inputDecision.action() == PolicyDecisionAction.BLOCK_AND_RESPOND) {
+            traceRecorder.recordStep(traceId, TraceStepType.GUARDRAIL, inputDecision.reasonCode(), false, 0, transcript, inputDecision.safeMessage(), null);
+            liveTts.speak(inputDecision.safeMessage());
+            result = RealtimeAgentTurnResult.completed(inputDecision.safeMessage());
+        } else {
+            if (inputDecision.flagged()) {
+                traceRecorder.recordStep(traceId, TraceStepType.GUARDRAIL, inputDecision.reasonCode(), true, 0, transcript, "flagged", null);
+            }
+            try {
+                result = realtimeAgentTurn.run(context, turnId, transcript, listener);
+            } catch (RuntimeException ex) {
+                log.error("Realtime streaming agent turn failed voiceSessionId={}", context.getVoiceSessionId(), ex);
+                result = RealtimeAgentTurnResult.failed(fallbackMessage(config));
+            }
         }
         finalizeVoiceTrace(traceId, result);
         // Blocks THIS turn's own dedicated thread (never anything shared) until the last chunk of

@@ -7,6 +7,9 @@ import com.aiagent.platform.conversation.ConversationMessage;
 import com.aiagent.platform.conversation.ConversationMessageRepository;
 import com.aiagent.platform.conversation.ConversationMessageRole;
 import com.aiagent.platform.conversation.ConversationRepository;
+import com.aiagent.platform.guardrail.GuardrailContext;
+import com.aiagent.platform.guardrail.GuardrailEngine;
+import com.aiagent.platform.guardrail.PolicyDecision;
 import com.aiagent.platform.llm.LlmCompletionResponse;
 import com.aiagent.platform.llm.LlmMessage;
 import com.aiagent.platform.llm.ToolCall;
@@ -88,7 +91,9 @@ public class ApprovalService {
     private final AgentRuntime agentRuntime;
     private final ObjectMapper objectMapper;
     private final WhatsAppOutboundDispatcher whatsAppOutboundDispatcher;
+    private final com.aiagent.platform.instagram.InstagramOutboundDispatcher instagramOutboundDispatcher;
     private final TraceRecorder traceRecorder;
+    private final GuardrailEngine guardrailEngine;
     private final TransactionTemplate transactionTemplate;
     private final int expirationMinutes;
 
@@ -105,7 +110,9 @@ public class ApprovalService {
             AgentRuntime agentRuntime,
             ObjectMapper objectMapper,
             WhatsAppOutboundDispatcher whatsAppOutboundDispatcher,
+            com.aiagent.platform.instagram.InstagramOutboundDispatcher instagramOutboundDispatcher,
             TraceRecorder traceRecorder,
+            GuardrailEngine guardrailEngine,
             PlatformTransactionManager transactionManager,
             @Value("${app.approval.expiration-minutes:30}") int expirationMinutes) {
         this.approvalRequestRepository = approvalRequestRepository;
@@ -120,7 +127,9 @@ public class ApprovalService {
         this.agentRuntime = agentRuntime;
         this.objectMapper = objectMapper;
         this.whatsAppOutboundDispatcher = whatsAppOutboundDispatcher;
+        this.instagramOutboundDispatcher = instagramOutboundDispatcher;
         this.traceRecorder = traceRecorder;
+        this.guardrailEngine = guardrailEngine;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.expirationMinutes = expirationMinutes;
     }
@@ -258,10 +267,16 @@ public class ApprovalService {
             resolvedResult = ToolResult.failure(approval.getToolCallId(), approval.getToolName(), "This action was not approved.");
             finalStatus = ApprovalStatus.REJECTED;
         } else {
-            RevalidationOutcome revalidation = revalidateTool(agent.get().getId(), approval.getToolName());
+            RevalidationOutcome revalidation = revalidateTool(
+                    approval.getOrganizationId(), agent.get().getId(), conversation.get().getId(), approval.getToolName(),
+                    approval.getRequestedArgumentsJson());
             if (!revalidation.permitted()) {
                 resolvedResult = ToolResult.failure(approval.getToolCallId(), approval.getToolName(), revalidation.safeReason());
                 finalStatus = ApprovalStatus.FAILED;
+                // Phase M: makes "policy changed after this approval was created" visible in the
+                // trace, distinct from a normal APPROVAL step -- see the phase's own explicit
+                // "policy changed after approval" / "stale policy during approval" requirement.
+                traceRecorder.recordStep(approval.getTraceId(), TraceStepType.GUARDRAIL, "policy_changed_since_approval", false, 0, null, revalidation.safeReason(), null);
             } else {
                 ToolExecutionContext context = new ToolExecutionContext(
                         approval.getOrganizationId(), agent.get().getId(), conversation.get().getId(), conversation.get().getVisitorId(),
@@ -305,11 +320,14 @@ public class ApprovalService {
         traceRecorder.recordStep(traceId, TraceStepType.FINAL_RESPONSE, "assistant_message", true, 0, null, resumeResult.response().text(), null);
         traceRecorder.finalizeTrace(traceId, AgentTraceStatus.COMPLETED, null, null);
         // Best-effort, never-throwing: the human reviewer who approved/rejected this is not the
-        // original customer, and for a WhatsApp-originated conversation there is no still-open
-        // HTTP response to return this to (the original webhook request/response cycle ended long
-        // ago) -- this is the only way the resumed final answer ever reaches that customer. A
-        // no-op for every non-WhatsApp conversation (see WhatsAppOutboundDispatcher's Javadoc).
+        // original customer, and for a WhatsApp/Instagram-originated conversation there is no
+        // still-open HTTP response to return this to (the original webhook request/response cycle
+        // ended long ago) -- this is the only way the resumed final answer ever reaches that
+        // customer. Each dispatcher is a no-op for every conversation it doesn't own (see
+        // WhatsAppOutboundDispatcher/InstagramOutboundDispatcher's Javadoc) -- calling both
+        // unconditionally is exactly how this extends to N channels without a channel switch here.
         whatsAppOutboundDispatcher.dispatchFinalResponse(conversation.get(), resumeResult.response().text());
+        instagramOutboundDispatcher.dispatchFinalResponse(conversation.get(), resumeResult.response().text());
         return ApprovalOutcome.completed(approval.getId(), assistantMessage);
     }
 
@@ -324,7 +342,15 @@ public class ApprovalService {
     }
 
     /** Re-checks everything that could have changed between "a human clicked Approve" and "right now" -- see the class Javadoc. */
-    private RevalidationOutcome revalidateTool(UUID agentId, String toolName) {
+    /**
+     * Re-checks everything that could have changed between "a human clicked Approve" and "right
+     * now" -- see the class Javadoc -- INCLUDING organization/agent guardrail policy (Phase M).
+     * A policy edited AFTER this approval was originally created (e.g. an operator adds a blocked
+     * email domain, or flips {@code requireApprovalForAllTools} to stricter) is caught here, not
+     * the stale policy snapshot from when the approval was first paused -- see the phase's own
+     * explicit "do not trust policy state captured when approval was created" requirement.
+     */
+    private RevalidationOutcome revalidateTool(UUID organizationId, UUID agentId, UUID conversationId, String toolName, String argumentsJson) {
         Optional<Tool> tool = toolRegistry.get(toolName);
         if (tool.isEmpty()) {
             return RevalidationOutcome.denied("This action is no longer available.");
@@ -336,7 +362,13 @@ public class ApprovalService {
             return RevalidationOutcome.denied("This action is no longer enabled for this agent.");
         }
         ToolExecutionPolicy currentPolicy = toolPolicyEngine.decide(agentId, toolName);
-        if (currentPolicy == ToolExecutionPolicy.DENY) {
+        PolicyDecision guardrailDecision = guardrailEngine.evaluateToolExecution(
+                GuardrailContext.forTool(organizationId, agentId, conversationId, false, toolName, argumentsJson));
+        boolean guardrailBlocks = switch (guardrailDecision.action()) {
+            case DENY, ESCALATE, BLOCK_AND_RESPOND -> true;
+            case REQUIRE_APPROVAL, ALLOW, REDACT -> false;
+        };
+        if (currentPolicy == ToolExecutionPolicy.DENY || guardrailBlocks) {
             return RevalidationOutcome.denied("This action is no longer permitted.");
         }
         return RevalidationOutcome.allowed();

@@ -20,4 +20,10 @@ public interface LeadRepository extends JpaRepository<Lead, UUID> {
 
     /** Used by {@code AddCrmNoteTool} to resolve "the lead from this conversation" -- most-recent first, since a single conversation could in principle have captured more than one distinct lead (e.g. the customer restated a completely different contact method with no overlap). */
     Optional<Lead> findTopByOrganizationIdAndConversationIdOrderByCreatedAtDesc(UUID organizationId, UUID conversationId);
+
+    /** Prefer this over plain {@code findById} + an assumed organization check: scoping is enforced by the query itself -- see {@code LeadService#updateStatus} (Phase O). */
+    Optional<Lead> findByIdAndOrganizationId(UUID id, UUID organizationId);
+
+    /** Phase Q: every lead linked to one Customer 360 profile -- see {@code Customer360Service}. */
+    List<Lead> findByOrganizationIdAndCustomerIdOrderByCreatedAtDesc(UUID organizationId, UUID customerId);
 }

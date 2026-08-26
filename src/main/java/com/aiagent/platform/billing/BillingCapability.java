@@ -24,5 +24,9 @@ public enum BillingCapability {
     /** Connecting a WhatsApp Business number (see {@code WhatsAppConnectionService#connect}). */
     WHATSAPP,
     /** Enabling the Voice channel (see {@code VoiceConnectionService#connect}) -- monthly voice-minute limits are enforced separately, see {@code PlanLimits#maxVoiceMinutesPerMonth}. */
-    VOICE
+    VOICE,
+    /** Connecting an Instagram professional account (see {@code InstagramConnectionService#connect}). Gated consistently with WhatsApp -- no separate Instagram quota. */
+    INSTAGRAM,
+    /** Phase Q: creating/enabling a {@code CustomerJourney} at all -- separate from, and checked BEFORE, any per-channel capability a journey's steps might use (see {@code ChannelEntitlementResolver}'s Javadoc: a WhatsApp-only organization can run journeys that never touch Voice, but an organization with no journey automation at all cannot create one regardless of which channels it has). */
+    JOURNEY_AUTOMATION
 }
