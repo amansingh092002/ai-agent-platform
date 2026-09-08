@@ -48,6 +48,10 @@ public class Appointment extends BaseAuditableEntity {
     @Column(name = "conversation_id", nullable = false)
     private UUID conversationId;
 
+    /** Phase Q1: the Customer 360 anchor this appointment belongs to -- nullable because every appointment booked before this phase has none, and because it may fail to resolve safely (never blocks booking itself, see {@code AppointmentService#bookAppointment}). Derived from {@code Conversation#getCustomerId()}, never guessed from name/phone text. */
+    @Column(name = "customer_id")
+    private UUID customerId;
+
     @NotBlank
     @Size(max = 200)
     @Column(name = "customer_name", nullable = false, length = 200)
@@ -122,6 +126,14 @@ public class Appointment extends BaseAuditableEntity {
 
     public UUID getConversationId() {
         return conversationId;
+    }
+
+    public UUID getCustomerId() {
+        return customerId;
+    }
+
+    public void setCustomerId(UUID customerId) {
+        this.customerId = customerId;
     }
 
     public void setConversationId(UUID conversationId) {

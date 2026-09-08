@@ -46,4 +46,15 @@ export const evaluationsApi = {
     apiClient
       .get<EvaluationResultResponse[]>(`/api/organizations/${organizationId}/evaluations/runs/${runId}/results`)
       .then((r) => r.data),
+
+  getResult: (organizationId: string, runId: string, resultId: string) =>
+    apiClient
+      .get<EvaluationResultResponse>(`/api/organizations/${organizationId}/evaluations/runs/${runId}/results/${resultId}`)
+      .then((r) => r.data),
+
+  /** Section 18: re-executes ONE case (never the whole dataset) through the exact same dry-run path, tagged to a brand-new run/result. */
+  replay: (organizationId: string, runId: string, resultId: string) =>
+    apiClient
+      .post<EvaluationResultResponse>(`/api/organizations/${organizationId}/evaluations/runs/${runId}/results/${resultId}/replay`)
+      .then((r) => r.data),
 }

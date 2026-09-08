@@ -15,9 +15,17 @@ class AgentTemplateCatalogTest {
     }
 
     @Test
-    void listReturnsAllThreeTemplatesInADeterministicOrder() {
+    void listReturnsEveryTemplateInADeterministicOrder() {
         assertThat(AgentTemplateCatalog.list()).extracting(AgentTemplate::key)
-                .containsExactly(AgentTemplateKey.GENERIC, AgentTemplateKey.HEALTHCARE_RECEPTIONIST, AgentTemplateKey.REAL_ESTATE_SALES);
+                .containsExactly(
+                        AgentTemplateKey.GENERIC,
+                        AgentTemplateKey.HEALTHCARE_RECEPTIONIST,
+                        AgentTemplateKey.REAL_ESTATE_SALES,
+                        AgentTemplateKey.SALES,
+                        AgentTemplateKey.CUSTOMER_SUPPORT,
+                        AgentTemplateKey.LEAD_QUALIFICATION,
+                        AgentTemplateKey.APPOINTMENT_SETTER,
+                        AgentTemplateKey.FOLLOW_UP);
     }
 
     @Test
@@ -53,5 +61,47 @@ class AgentTemplateCatalogTest {
 
         assertThat(realEstate.suggestedSystemPrompt().toLowerCase()).contains("never invent");
         assertThat(realEstate.defaultToolNames()).contains("capture_lead", "transfer_to_human");
+    }
+
+    @Test
+    void theSalesTemplateNeverInventsPricingAndOffersToBookADemo() {
+        AgentTemplate sales = AgentTemplateCatalog.get(AgentTemplateKey.SALES).orElseThrow();
+
+        assertThat(sales.suggestedSystemPrompt().toLowerCase()).contains("never invent");
+        assertThat(sales.defaultToolNames()).contains("capture_lead", "check_availability", "book_appointment");
+    }
+
+    @Test
+    void theCustomerSupportTemplateEscalatesRatherThanGuessingAccountDetails() {
+        AgentTemplate support = AgentTemplateCatalog.get(AgentTemplateKey.CUSTOMER_SUPPORT).orElseThrow();
+
+        assertThat(support.suggestedSystemPrompt().toLowerCase()).contains("honestly");
+        assertThat(support.defaultToolNames()).contains("transfer_to_human", "add_crm_note");
+        assertThat(support.defaultPolicies()).anySatisfy(policy -> assertThat(policy.toLowerCase()).contains("escalate"));
+    }
+
+    @Test
+    void theLeadQualificationTemplateNeverPromisesOnTheTeamsBehalf() {
+        AgentTemplate leadQualification = AgentTemplateCatalog.get(AgentTemplateKey.LEAD_QUALIFICATION).orElseThrow();
+
+        assertThat(leadQualification.suggestedSystemPrompt().toLowerCase()).contains("budget").contains("timeline");
+        assertThat(leadQualification.defaultToolNames()).contains("capture_lead");
+        assertThat(leadQualification.defaultPolicies()).anySatisfy(policy -> assertThat(policy.toLowerCase()).contains("never promise"));
+    }
+
+    @Test
+    void theAppointmentSetterTemplateAlwaysConfirmsBeforeBooking() {
+        AgentTemplate appointmentSetter = AgentTemplateCatalog.get(AgentTemplateKey.APPOINTMENT_SETTER).orElseThrow();
+
+        assertThat(appointmentSetter.suggestedSystemPrompt().toLowerCase()).contains("confirm");
+        assertThat(appointmentSetter.defaultToolNames()).containsExactly("check_availability", "book_appointment", "capture_lead", "transfer_to_human");
+    }
+
+    @Test
+    void theFollowUpTemplateStopsImmediatelyOnOptOut() {
+        AgentTemplate followUp = AgentTemplateCatalog.get(AgentTemplateKey.FOLLOW_UP).orElseThrow();
+
+        assertThat(followUp.suggestedSystemPrompt().toLowerCase()).contains("opt out");
+        assertThat(followUp.defaultPolicies()).anySatisfy(policy -> assertThat(policy.toLowerCase()).contains("opts out").contains("never push again"));
     }
 }

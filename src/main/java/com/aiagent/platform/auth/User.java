@@ -3,12 +3,15 @@ package com.aiagent.platform.auth;
 import com.aiagent.platform.common.persistence.BaseAuditableEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.util.UUID;
 import org.hibernate.annotations.Generated;
@@ -19,11 +22,15 @@ import org.hibernate.generator.EventType;
  * identity is org-independent, and {@code organization_members} remains solely responsible
  * for connecting a user to an organization.
  *
- * <p>Carries no roles/authorities of its own. Every authorization decision in this system is
- * organization-scoped and flows through {@code OrganizationMembershipService.requirePermission}
- * against a user's {@code OrganizationMember} (see that class's Javadoc for the full chain).
- * A prior global {@code user_roles} join table existed here but was never consulted by any
- * authorization check -- see {@code V12__drop_disconnected_user_roles.sql} for its removal.
+ * <p>Carries no ORGANIZATION-scoped roles/authorities of its own. Every organization-level
+ * authorization decision in this system is organization-scoped and flows through {@code
+ * OrganizationMembershipService.requirePermission} against a user's {@code OrganizationMember}
+ * (see that class's Javadoc for the full chain). A prior global {@code user_roles} join table
+ * existed here but was never consulted by any authorization check -- see {@code
+ * V12__drop_disconnected_user_roles.sql} for its removal. {@link #platformRole} (Phase R1.1) is
+ * the one deliberate exception: a platform-wide, non-organization-scoped classification of which
+ * product experience (Admin UI vs. Client UI) this user receives -- see {@link PlatformRole}'s
+ * Javadoc for why this is a genuinely separate concept from organization role/permissions.
  */
 @Entity
 @Table(name = "users")
@@ -65,6 +72,14 @@ public class User extends BaseAuditableEntity {
 
     @Column(name = "account_non_locked", nullable = false)
     private boolean accountNonLocked = true;
+
+    /** Defaults to CLIENT both here and at the DB level (see V35) -- every existing call site
+     * that never sets this explicitly (registration, every pre-R1.1 user) becomes CLIENT, never
+     * accidentally ADMIN. */
+    @NotNull
+    @Enumerated(EnumType.STRING)
+    @Column(name = "platform_role", nullable = false, length = 20)
+    private PlatformRole platformRole = PlatformRole.CLIENT;
 
     public UUID getId() {
         return id;
@@ -112,5 +127,13 @@ public class User extends BaseAuditableEntity {
 
     public void setAccountNonLocked(boolean accountNonLocked) {
         this.accountNonLocked = accountNonLocked;
+    }
+
+    public PlatformRole getPlatformRole() {
+        return platformRole;
+    }
+
+    public void setPlatformRole(PlatformRole platformRole) {
+        this.platformRole = platformRole;
     }
 }

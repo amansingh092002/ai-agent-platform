@@ -2,8 +2,11 @@ import { apiClient } from './client'
 import type {
   AddMemberRequest,
   CreateOrganizationRequest,
+  MemberCandidateResponse,
   OrganizationMemberResponse,
+  OrganizationMembershipSelfResponse,
   OrganizationResponse,
+  SystemRoleResponse,
   UpdateMemberRoleRequest,
   UpdateOrganizationRequest,
 } from '../types/organization'
@@ -25,6 +28,19 @@ export const organizationsApi = {
 
   listMembers: (organizationId: string) =>
     apiClient.get<OrganizationMemberResponse[]>(`/api/organizations/${organizationId}/members`).then((r) => r.data),
+
+  getMyMembership: (organizationId: string) =>
+    apiClient
+      .get<OrganizationMembershipSelfResponse>(`/api/organizations/${organizationId}/members/me`)
+      .then((r) => r.data),
+
+  listAssignableRoles: (organizationId: string) =>
+    apiClient.get<SystemRoleResponse[]>(`/api/organizations/${organizationId}/roles`).then((r) => r.data),
+
+  findMemberCandidateByEmail: (organizationId: string, email: string) =>
+    apiClient
+      .get<MemberCandidateResponse>(`/api/organizations/${organizationId}/members/lookup`, { params: { email } })
+      .then((r) => r.data),
 
   addMember: (organizationId: string, request: AddMemberRequest) =>
     apiClient

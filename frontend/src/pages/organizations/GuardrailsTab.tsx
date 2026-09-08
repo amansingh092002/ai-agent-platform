@@ -6,6 +6,7 @@ import { Button } from '../../components/ui/Button'
 import { AsyncBoundary } from '../../components/ui/AsyncBoundary'
 import { FormField } from '../../components/ui/FormField'
 import { Input, Select, Textarea } from '../../components/ui/Input'
+import { Switch } from '../../components/ui/Switch'
 import { toFriendlyError } from '../../utils/errors'
 import type { OrganizationGuardrailPolicyResponse, PiiAction, PromptInjectionAction } from '../../types/guardrail'
 import styles from './SettingsTabs.module.css'
@@ -189,14 +190,18 @@ function GuardrailsForm({
       </FormField>
 
       <h3>Actions</h3>
-      <label className={styles.checkboxRow}>
-        <input type="checkbox" checked={requireApprovalForAllTools} onChange={(e) => setRequireApprovalForAllTools(e.target.checked)} />
-        Require human approval before ANY tool runs, regardless of its own setting
-      </label>
-      <label className={styles.checkboxRow}>
-        <input type="checkbox" checked={transferToHumanEnabled} onChange={(e) => setTransferToHumanEnabled(e.target.checked)} />
-        Allow the AI to hand off to a human
-      </label>
+      <Switch
+        id="requireApprovalForAllTools"
+        checked={requireApprovalForAllTools}
+        onChange={(e) => setRequireApprovalForAllTools(e.target.checked)}
+        label="Require human approval before ANY tool runs, regardless of its own setting"
+      />
+      <Switch
+        id="transferToHumanEnabled"
+        checked={transferToHumanEnabled}
+        onChange={(e) => setTransferToHumanEnabled(e.target.checked)}
+        label="Allow the AI to hand off to a human"
+      />
 
       <h3>Communication</h3>
       <FormField label="Maximum email recipients" htmlFor="maxEmailRecipients">
@@ -207,10 +212,12 @@ function GuardrailsForm({
       </FormField>
 
       <h3>Business hours</h3>
-      <label className={styles.checkboxRow}>
-        <input type="checkbox" checked={businessHoursEnabled} onChange={(e) => setBusinessHoursEnabled(e.target.checked)} />
-        Restrict appointment booking and human hand-off to business hours
-      </label>
+      <Switch
+        id="businessHoursEnabled"
+        checked={businessHoursEnabled}
+        onChange={(e) => setBusinessHoursEnabled(e.target.checked)}
+        label="Restrict appointment booking and human hand-off to business hours"
+      />
       {businessHoursEnabled && (
         <>
           <FormField label="Start time" htmlFor="businessHoursStart">

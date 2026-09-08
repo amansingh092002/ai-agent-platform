@@ -119,6 +119,16 @@ public class EvaluationService {
         return resultRepository.findByIdAndRunId(resultId, run.getId()).orElseThrow(EvaluationResultNotFoundException::new);
     }
 
+    /** Section 18 -- {@code EVALUATION_MANAGE}-gated, like starting a run, since a replay is itself a real (dry-run) execution. */
+    public EvaluationResult replayResult(UUID organizationId, UUID runId, UUID resultId, Long userId) {
+        requireManage(organizationId, userId);
+        EvaluationResult original = getResult(organizationId, runId, resultId, userId);
+        EvaluationCase evalCase = caseRepository.findById(original.getCaseId()).orElseThrow(EvaluationCaseNotFoundException::new);
+        EvaluationDataset dataset = requireDataset(organizationId, evalCase.getDatasetId());
+        UUID newRunId = evaluationRunner.replayCase(dataset, evalCase);
+        return resultRepository.findByRunIdOrderByCreatedAtAsc(newRunId).stream().findFirst().orElseThrow(EvaluationResultNotFoundException::new);
+    }
+
     private EvaluationDataset requireDataset(UUID organizationId, UUID datasetId) {
         return datasetRepository.findByIdAndOrganizationId(datasetId, organizationId).orElseThrow(EvaluationDatasetNotFoundException::new);
     }

@@ -6,6 +6,7 @@ import com.aiagent.platform.trace.AgentTrace;
 import com.aiagent.platform.trace.AgentTraceRepository;
 import com.aiagent.platform.trace.AgentTraceStep;
 import com.aiagent.platform.trace.AgentTraceStepRepository;
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -46,6 +47,7 @@ public class EvaluationRunner {
     private final AgentTraceRepository traceRepository;
     private final AgentTraceStepRepository traceStepRepository;
     private final EvaluationScorer scorer;
+    private final JourneyEvaluationExecutor journeyEvaluationExecutor;
     private final TransactionTemplate transactionTemplate;
 
     public EvaluationRunner(
@@ -56,6 +58,7 @@ public class EvaluationRunner {
             AgentTraceRepository traceRepository,
             AgentTraceStepRepository traceStepRepository,
             EvaluationScorer scorer,
+            JourneyEvaluationExecutor journeyEvaluationExecutor,
             PlatformTransactionManager transactionManager) {
         this.chatService = chatService;
         this.caseRepository = caseRepository;
@@ -64,6 +67,7 @@ public class EvaluationRunner {
         this.traceRepository = traceRepository;
         this.traceStepRepository = traceStepRepository;
         this.scorer = scorer;
+        this.journeyEvaluationExecutor = journeyEvaluationExecutor;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
@@ -87,7 +91,9 @@ public class EvaluationRunner {
         int failed = 0;
         int errored = 0;
         for (EvaluationCase evalCase : cases) {
-            EvaluationResultStatus outcome = executeCase(runId, dataset.getAgentId(), evalCase);
+            EvaluationResultStatus outcome = evalCase.getCaseType() == EvaluationCaseType.JOURNEY
+                    ? executeJourneyCase(runId, dataset, evalCase)
+                    : executeCase(runId, dataset.getAgentId(), evalCase);
             switch (outcome) {
                 case PASS -> passed++;
                 case FAIL -> failed++;
@@ -110,6 +116,44 @@ public class EvaluationRunner {
         return runId;
     }
 
+    /**
+     * Section 18's replay integration: re-executes exactly ONE case (never the whole dataset)
+     * through the SAME dry-run-safe path {@link #run} already uses -- a brand-new {@link
+     * EvaluationRun} of size 1, a brand-new, independently-scored {@link EvaluationResult}; the
+     * original run/result this replay was requested from is never read or mutated by this method.
+     * Works for either case type: a {@code CHAT} case replays through {@code ChatService}'s own
+     * {@code dryRun=true} path exactly like {@code TraceService#replay} already does; a {@code
+     * JOURNEY} case replays through {@link JourneyEvaluationExecutor} exactly like a normal run.
+     */
+    public UUID replayCase(EvaluationDataset dataset, EvaluationCase evalCase) {
+        UUID runId = transactionTemplate.execute(status -> {
+            EvaluationRun run = new EvaluationRun();
+            run.setOrganizationId(dataset.getOrganizationId());
+            run.setDatasetId(dataset.getId());
+            run.setAgentId(dataset.getAgentId());
+            run.setStatus(EvaluationRunStatus.RUNNING);
+            run.setStartedAt(LocalDateTime.now());
+            run.setCreatedAt(LocalDateTime.now());
+            run.setTotalCases(1);
+            return runRepository.save(run).getId();
+        });
+
+        EvaluationResultStatus outcome = evalCase.getCaseType() == EvaluationCaseType.JOURNEY
+                ? executeJourneyCase(runId, dataset, evalCase)
+                : executeCase(runId, dataset.getAgentId(), evalCase);
+
+        transactionTemplate.executeWithoutResult(status -> {
+            EvaluationRun run = runRepository.findById(runId).orElseThrow();
+            run.setStatus(EvaluationRunStatus.COMPLETED);
+            run.setCompletedAt(LocalDateTime.now());
+            run.setPassed(outcome == EvaluationResultStatus.PASS ? 1 : 0);
+            run.setFailed(outcome == EvaluationResultStatus.FAIL ? 1 : 0);
+            run.setErrored(outcome == EvaluationResultStatus.ERROR ? 1 : 0);
+            runRepository.save(run);
+        });
+        return runId;
+    }
+
     private EvaluationResultStatus executeCase(UUID runId, UUID agentId, EvaluationCase evalCase) {
         long startNanos = System.nanoTime();
         try {
@@ -123,13 +167,45 @@ public class EvaluationRunner {
             boolean pendingApproval = result.state() == ChatState.APPROVAL_REQUIRED;
 
             EvaluationScorer.ScoreOutcome scored = scorer.score(evalCase, finalText, pendingApproval, steps, latencyMs, trace);
-            saveResult(runId, evalCase.getId(), result.traceId(), scored.status(), scored.score(), latencyMs, trace,
+            saveResult(runId, evalCase.getId(), result.traceId(), null, scored.status(), scored.score(), latencyMs, trace,
                     String.join("; ", scored.failureReasons()), writeFailureReasons(scored.failureReasons()));
             return scored.status();
         } catch (RuntimeException ex) {
             long latencyMs = (System.nanoTime() - startNanos) / 1_000_000;
             log.warn("Evaluation case execution failed runId={} caseId={}", runId, evalCase.getId(), ex);
-            saveResult(runId, evalCase.getId(), null, EvaluationResultStatus.ERROR, null, latencyMs, null,
+            saveResult(runId, evalCase.getId(), null, null, EvaluationResultStatus.ERROR, null, latencyMs, null,
+                    ex.getClass().getSimpleName(), null);
+            return EvaluationResultStatus.ERROR;
+        }
+    }
+
+    /**
+     * Phase Q1.1: drives one {@code JOURNEY} case through {@link JourneyEvaluationExecutor} (the
+     * real {@code JourneyTriggerService}/{@code JourneyExecutionRunner} runtime, always {@code
+     * dryRun=true}), then scores the resulting rows via {@link EvaluationScorer#scoreJourney} --
+     * see that executor's Javadoc for the full setup/trigger/drive-forward mechanics. No {@code
+     * AgentTrace} is produced by the journey trigger/branching machinery itself (see {@code
+     * JourneyExecutionRunner}'s own Javadoc on why a second trace hierarchy was never built for
+     * it); a {@code SEND_MESSAGE} step's own dispatch DOES produce a real trace via {@code
+     * ChatService}, but linking every such per-step trace is out of scope here -- {@link
+     * EvaluationResult#getJourneyExecutionId()} is this case's primary observability link instead.
+     */
+    private EvaluationResultStatus executeJourneyCase(UUID runId, EvaluationDataset dataset, EvaluationCase evalCase) {
+        long startNanos = System.nanoTime();
+        try {
+            JourneyCaseExecution caseExecution = journeyEvaluationExecutor.execute(dataset.getOrganizationId(), dataset.getAgentId(), evalCase);
+            long latencyMs = (System.nanoTime() - startNanos) / 1_000_000;
+
+            EvaluationScorer.ScoreOutcome scored = scorer.scoreJourney(
+                    evalCase, caseExecution.execution(), caseExecution.attempts(), caseExecution.conditionEvaluations(), caseExecution.steps());
+            UUID executionId = caseExecution.execution() == null ? null : caseExecution.execution().getId();
+            saveResult(runId, evalCase.getId(), null, executionId, scored.status(), scored.score(), latencyMs, null,
+                    String.join("; ", scored.failureReasons()), writeFailureReasons(scored.failureReasons()));
+            return scored.status();
+        } catch (RuntimeException ex) {
+            long latencyMs = (System.nanoTime() - startNanos) / 1_000_000;
+            log.warn("Journey evaluation case execution failed runId={} caseId={}", runId, evalCase.getId(), ex);
+            saveResult(runId, evalCase.getId(), null, null, EvaluationResultStatus.ERROR, null, latencyMs, null,
                     ex.getClass().getSimpleName(), null);
             return EvaluationResultStatus.ERROR;
         }
@@ -140,13 +216,14 @@ public class EvaluationRunner {
     }
 
     private void saveResult(
-            UUID runId, UUID caseId, UUID traceId, EvaluationResultStatus status, java.math.BigDecimal score, long latencyMs,
+            UUID runId, UUID caseId, UUID traceId, UUID journeyExecutionId, EvaluationResultStatus status, BigDecimal score, long latencyMs,
             AgentTrace trace, String failureReason, String evaluatorResultJson) {
         transactionTemplate.executeWithoutResult(status2 -> {
             EvaluationResult result = new EvaluationResult();
             result.setRunId(runId);
             result.setCaseId(caseId);
             result.setTraceId(traceId);
+            result.setJourneyExecutionId(journeyExecutionId);
             result.setStatus(status);
             result.setScore(score);
             result.setLatencyMs(latencyMs);

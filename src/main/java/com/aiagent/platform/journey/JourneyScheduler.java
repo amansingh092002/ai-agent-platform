@@ -22,6 +22,17 @@ import org.springframework.stereotype.Component;
  * see {@code TraceRetentionService}/{@code OutboundCallScheduler}), and a genuine no-op whenever
  * there are no due executions, which is the default in every test context (nothing creates a
  * journey execution unless a test explicitly does).
+ *
+ * <p><strong>Stuck-{@code PROCESSING}-row recovery (section 47):</strong> {@link
+ * #recoverStuckExecutions()} runs on the SAME bean/poller (never a second scheduler) and sweeps
+ * any row that has sat in {@code PROCESSING} longer than {@code
+ * app.journey.processing-timeout-minutes} -- almost certainly a worker that crashed between
+ * {@link JourneyExecutionRepository#claimDue} and persisting its next state. It is marked {@code
+ * FAILED} with {@code endedReason = "PROCESSING_TIMEOUT_MANUAL_REVIEW"} and left there for a human
+ * to look at -- deliberately NEVER auto-retried, since whether the crashed worker's outbound
+ * action (a WhatsApp send, a call) actually went out or not is genuinely unknown, and blindly
+ * retrying risks a double-send (the phase's own explicit "prefer UNKNOWN/MANUAL_REVIEW over a
+ * blind retry of an ambiguous side effect" requirement).
  */
 @Component
 public class JourneyScheduler {
@@ -31,21 +42,24 @@ public class JourneyScheduler {
     private final JourneyExecutionRepository executionRepository;
     private final JourneyExecutionRunner executionRunner;
     private final int batchSize;
+    private final int processingTimeoutMinutes;
 
     public JourneyScheduler(
             JourneyExecutionRepository executionRepository,
             JourneyExecutionRunner executionRunner,
-            @Value("${app.journey.scheduler.batch-size:50}") int batchSize) {
+            @Value("${app.journey.scheduler.batch-size:50}") int batchSize,
+            @Value("${app.journey.processing-timeout-minutes:30}") int processingTimeoutMinutes) {
         this.executionRepository = executionRepository;
         this.executionRunner = executionRunner;
         this.batchSize = batchSize;
+        this.processingTimeoutMinutes = processingTimeoutMinutes;
     }
 
     @Scheduled(fixedDelayString = "${app.journey.scheduler.poll-interval-seconds:30}000")
     public void pollAndProcessDueExecutions() {
         LocalDateTime now = LocalDateTime.now();
         Pageable page = PageRequest.of(0, batchSize);
-        List<JourneyExecution> due = executionRepository.findByStatusAndNextRunAtLessThanEqualOrderByNextRunAtAsc(
+        List<JourneyExecution> due = executionRepository.findByStatusAndNextRunAtLessThanEqualAndIsEvaluationFalseOrderByNextRunAtAsc(
                 JourneyExecutionStatus.PENDING, now, page);
         for (JourneyExecution execution : due) {
             try {
@@ -56,6 +70,23 @@ public class JourneyScheduler {
                 executionRunner.process(execution.getId());
             } catch (RuntimeException ex) {
                 log.error("Unexpected failure processing journey execution executionId={}", execution.getId(), ex);
+            }
+        }
+    }
+
+    @Scheduled(fixedDelayString = "${app.journey.scheduler.poll-interval-seconds:30}000")
+    public void recoverStuckExecutions() {
+        LocalDateTime cutoff = LocalDateTime.now().minusMinutes(processingTimeoutMinutes);
+        List<JourneyExecution> stuck = executionRepository.findByStatusAndProcessingStartedAtLessThan(JourneyExecutionStatus.PROCESSING, cutoff);
+        for (JourneyExecution execution : stuck) {
+            try {
+                execution.setStatus(JourneyExecutionStatus.FAILED);
+                execution.setEndedReason("PROCESSING_TIMEOUT_MANUAL_REVIEW");
+                execution.setNextRunAt(null);
+                executionRepository.save(execution);
+                log.warn("Recovered stuck journey execution executionId={} processingStartedAt={}", execution.getId(), execution.getProcessingStartedAt());
+            } catch (RuntimeException ex) {
+                log.error("Failed to recover stuck journey execution executionId={}", execution.getId(), ex);
             }
         }
     }

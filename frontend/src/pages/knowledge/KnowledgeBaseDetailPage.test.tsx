@@ -29,6 +29,22 @@ vi.mock('../../api/knowledge', () => ({
   },
 }))
 
+vi.mock('../../context/UiModeContext', () => ({ useUiMode: vi.fn() }))
+
+import { useUiMode } from '../../context/UiModeContext'
+
+function mockMode(mode: 'client' | 'admin') {
+  vi.mocked(useUiMode).mockReturnValue({
+    roleName: null,
+    permissions: new Set(),
+    hasPermission: vi.fn(),
+    canAccessAdmin: mode === 'admin',
+    mode,
+    isLoading: false,
+    error: null,
+  })
+}
+
 const mockNavigate = vi.fn()
 vi.mock('react-router-dom', async () => {
   const actual = await vi.importActual<typeof import('react-router-dom')>('react-router-dom')
@@ -84,6 +100,7 @@ describe('KnowledgeBaseDetailPage', () => {
     vi.mocked(knowledgeApi.deleteDocument).mockReset()
     vi.mocked(knowledgeApi.deleteKnowledgeBase).mockReset()
     mockNavigate.mockReset()
+    mockMode('admin')
   })
 
   it('shows the knowledge base name/description and an empty document state', async () => {
@@ -173,6 +190,19 @@ describe('KnowledgeBaseDetailPage', () => {
     await user.click(screen.getByRole('button', { name: 'Delete' }))
 
     expect(knowledgeApi.deleteDocument).not.toHaveBeenCalled()
+  })
+
+  it('client mode hides the Chunks column and shows a safe message instead of the raw processing error', async () => {
+    mockMode('client')
+    vi.mocked(knowledgeApi.getKnowledgeBase).mockResolvedValue(KB)
+    vi.mocked(knowledgeApi.listDocuments).mockResolvedValue([COMPLETED_DOC, FAILED_DOC])
+
+    renderPage()
+
+    expect(await screen.findByText('corrupted.pdf')).toBeInTheDocument()
+    expect(screen.getByText('This document needs attention.')).toBeInTheDocument()
+    expect(screen.queryByText('Document processing failed due to an unexpected error')).not.toBeInTheDocument()
+    expect(screen.queryByText('Chunks')).not.toBeInTheDocument()
   })
 
   it('deletes the knowledge base after confirmation and navigates back to the list', async () => {

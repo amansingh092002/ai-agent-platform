@@ -15,5 +15,20 @@ public record EvaluationCaseResponse(
         BigDecimal maxEstimatedCostUsd,
         boolean requireApproval,
         boolean enabled,
-        String expectedModelTier) {
+        String expectedModelTier,
+        String caseType,
+        UUID journeyId,
+        String triggerType,
+        UUID testCustomerId,
+        boolean simulateCustomerReply,
+        int maxJourneySteps,
+        Boolean expectedJourneyStarted,
+        String expectedJourneyStatus,
+        String expectedStage,
+        Integer expectedStepOrder,
+        String expectedSelectedChannel,
+        Boolean expectedConditionResult,
+        String expectedSkippedReason,
+        Integer expectedNextStepOrder,
+        String expectedJourneyOutcome) {
 }

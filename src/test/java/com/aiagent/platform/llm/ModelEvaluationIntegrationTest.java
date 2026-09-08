@@ -195,7 +195,7 @@ class ModelEvaluationIntegrationTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + fx.ownerToken())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(
-                                new CreateEvaluationCaseRequest("What are your hours?", null, null, null, null, null, null, null, false, expectedTier))))
+                                new CreateEvaluationCaseRequest("What are your hours?", null, null, null, null, null, null, null, false, expectedTier, null, null, null, null, false, null, null, null, null, null, null, null, null, null, null))))
                 .andExpect(status().isOk());
     }
 

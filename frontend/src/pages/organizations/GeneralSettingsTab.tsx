@@ -8,6 +8,7 @@ import { FormField } from '../../components/ui/FormField'
 import { Input } from '../../components/ui/Input'
 import { Button } from '../../components/ui/Button'
 import { Badge } from '../../components/ui/Badge'
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { toFriendlyError } from '../../utils/errors'
 import styles from './SettingsTabs.module.css'
 
@@ -18,7 +19,7 @@ export function GeneralSettingsTab({ organization, canManage }: { organization: 
   const [isSaving, setIsSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [saveSuccess, setSaveSuccess] = useState(false)
-  const [isArchiving, setIsArchiving] = useState(false)
+  const [isArchiveConfirmOpen, setIsArchiveConfirmOpen] = useState(false)
   const [archiveError, setArchiveError] = useState<string | null>(null)
 
   async function handleSave(event: FormEvent) {
@@ -38,11 +39,7 @@ export function GeneralSettingsTab({ organization, canManage }: { organization: 
   }
 
   async function handleArchive() {
-    if (!window.confirm(`Archive "${organization.name}"? This cannot be undone from here.`)) {
-      return
-    }
     setArchiveError(null)
-    setIsArchiving(true)
     try {
       await organizationsApi.archive(organization.id)
       await refresh()
@@ -50,7 +47,7 @@ export function GeneralSettingsTab({ organization, canManage }: { organization: 
     } catch (error) {
       setArchiveError(toFriendlyError(error).message)
     } finally {
-      setIsArchiving(false)
+      setIsArchiveConfirmOpen(false)
     }
   }
 
@@ -98,10 +95,21 @@ export function GeneralSettingsTab({ organization, canManage }: { organization: 
           <p className={styles.dangerText}>
             Archiving this organization disables further changes to it. This action is not reversible from the dashboard.
           </p>
-          <Button variant="danger" onClick={handleArchive} isLoading={isArchiving}>
+          <Button variant="danger" onClick={() => setIsArchiveConfirmOpen(true)}>
             Archive organization
           </Button>
         </Card>
+      )}
+
+      {isArchiveConfirmOpen && (
+        <ConfirmDialog
+          title="Archive organization"
+          description={`Archive "${organization.name}"? This cannot be undone from here.`}
+          confirmLabel="Archive organization"
+          tone="danger"
+          onConfirm={handleArchive}
+          onCancel={() => setIsArchiveConfirmOpen(false)}
+        />
       )}
     </div>
   )

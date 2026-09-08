@@ -12,6 +12,8 @@ export interface ConversationSummaryResponse {
   status: ConversationStatus
   createdAt: string
   updatedAt: string
+  channel: string
+  customerId: string | null
 }
 
 export interface ChatMessageResponse {
@@ -30,6 +32,8 @@ export interface ConversationDetailResponse {
   createdAt: string
   updatedAt: string
   messages: ChatMessageResponse[]
+  channel: string
+  customerId: string | null
 }
 
 export interface ConversationFilters {

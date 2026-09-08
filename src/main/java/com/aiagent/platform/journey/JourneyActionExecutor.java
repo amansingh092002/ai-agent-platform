@@ -33,6 +33,19 @@ import org.springframework.stereotype.Component;
  * quiet hours, concurrent/hourly/daily limits, monthly minute quota) takes it from there,
  * unmodified -- see the phase's own explicit "never directly call Twilio from the journey engine"
  * requirement.
+ *
+ * <p><strong>Phase Q1.1 -- {@code dryRun} (journey evaluation safety):</strong> {@code true} only
+ * when {@link JourneyExecutionRunner#process(UUID, boolean)} is driving an evaluation case (see
+ * {@code EvaluationRunner}'s journey-case path), never during a real scheduler tick. {@code
+ * executeSendMessage} threads it into {@code WhatsAppChatService}/{@code InstagramChatService}'s
+ * own dry-run overload (skips the real outbound push, still runs the real {@code ChatService}/
+ * {@code AgentRuntime} turn with tools simulated). {@code executeMakeCall} in dry-run mode never
+ * calls {@link OutboundCallService#scheduleSystemTriggered} AT ALL -- not even to write a
+ * scheduled-but-flagged row -- because a real {@code OutboundCallSchedule} row would eventually be
+ * picked up and dialed for real by the existing, completely unmodified {@code
+ * OutboundCallScheduler}; skipping the call entirely is the only way to guarantee that can never
+ * happen, mirroring the same "return a clearly-labeled simulated success instead of performing the
+ * real action" convention {@code ToolExecutionContext#dryRun()}'s tools already use.
  */
 @Component
 public class JourneyActionExecutor {
@@ -51,11 +64,11 @@ public class JourneyActionExecutor {
     }
 
     public JourneyActionOutcome executeSendMessage(
-            UUID organizationId, UUID agentId, ConversationChannel channel, String externalIdentity, String purposePrompt) {
+            UUID organizationId, UUID agentId, ConversationChannel channel, String externalIdentity, String purposePrompt, boolean dryRun) {
         try {
             switch (channel) {
-                case WHATSAPP -> whatsAppChatService.handleInboundMessage(organizationId, agentId, externalIdentity, purposePrompt);
-                case INSTAGRAM -> instagramChatService.handleInboundMessage(organizationId, agentId, externalIdentity, purposePrompt);
+                case WHATSAPP -> whatsAppChatService.handleInboundMessage(organizationId, agentId, externalIdentity, purposePrompt, dryRun);
+                case INSTAGRAM -> instagramChatService.handleInboundMessage(organizationId, agentId, externalIdentity, purposePrompt, dryRun);
                 default -> throw new IllegalArgumentException("SEND_MESSAGE is not supported for channel " + channel);
             }
             return JourneyActionOutcome.SUCCESS;
@@ -65,7 +78,11 @@ public class JourneyActionExecutor {
         }
     }
 
-    public JourneyActionOutcome executeMakeCall(UUID organizationId, UUID agentId, String phoneNumber, UUID relatedLeadId) {
+    public JourneyActionOutcome executeMakeCall(UUID organizationId, UUID agentId, String phoneNumber, UUID relatedLeadId, boolean dryRun) {
+        if (dryRun) {
+            log.info("Dry-run MAKE_CALL simulated (no OutboundCallSchedule row written, no real call will ever be placed) organizationId={}", organizationId);
+            return JourneyActionOutcome.SUCCESS;
+        }
         try {
             outboundCallService.scheduleSystemTriggered(
                     organizationId, agentId, phoneNumber, null, OutboundCallPurpose.FOLLOW_UP, LocalDateTime.now(), "UTC", relatedLeadId, null);

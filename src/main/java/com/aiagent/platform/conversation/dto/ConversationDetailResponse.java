@@ -13,5 +13,8 @@ public record ConversationDetailResponse(
         String status,
         LocalDateTime createdAt,
         LocalDateTime updatedAt,
-        List<ChatMessageResponse> messages) {
+        List<ChatMessageResponse> messages,
+        /** Phase R1: see {@code ConversationSummaryResponse}'s identical fields. */
+        String channel,
+        UUID customerId) {
 }

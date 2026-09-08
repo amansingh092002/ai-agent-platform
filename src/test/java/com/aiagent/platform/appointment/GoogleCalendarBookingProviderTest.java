@@ -105,7 +105,7 @@ class GoogleCalendarBookingProviderTest {
         when(apiClient.queryFreeBusy("ya29.access", "primary", start, end))
                 .thenReturn(List.of(new GoogleBusyInterval(start, end)));
 
-        BookingRequest request = new BookingRequest(organizationId, UUID.randomUUID(), UUID.randomUUID(), "Jane Doe", null, null, start, end, "UTC");
+        BookingRequest request = new BookingRequest(organizationId, UUID.randomUUID(), UUID.randomUUID(), null, "Jane Doe", null, null, start, end, "UTC");
         BookingResult result = provider.book(request, CONFIG);
 
         assertThat(result.success()).isFalse();
@@ -133,7 +133,7 @@ class GoogleCalendarBookingProviderTest {
             return appointment;
         });
 
-        BookingRequest request = new BookingRequest(organizationId, UUID.randomUUID(), UUID.randomUUID(), "Jane Doe", "jane@example.com", null, start, end, "UTC");
+        BookingRequest request = new BookingRequest(organizationId, UUID.randomUUID(), UUID.randomUUID(), null, "Jane Doe", "jane@example.com", null, start, end, "UTC");
         BookingResult result = provider.book(request, CONFIG);
 
         assertThat(result.success()).isTrue();
@@ -155,7 +155,7 @@ class GoogleCalendarBookingProviderTest {
         stubLockToRunInline();
         LocalDate monday = nextMonday();
 
-        BookingRequest request = new BookingRequest(organizationId, UUID.randomUUID(), UUID.randomUUID(), "Jane Doe", null, null, at(monday, 10), at(monday, 10, 30), "UTC");
+        BookingRequest request = new BookingRequest(organizationId, UUID.randomUUID(), UUID.randomUUID(), null, "Jane Doe", null, null, at(monday, 10), at(monday, 10, 30), "UTC");
         BookingResult result = provider.book(request, CONFIG);
 
         assertThat(result.success()).isFalse();

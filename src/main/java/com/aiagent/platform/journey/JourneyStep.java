@@ -66,6 +66,44 @@ public class JourneyStep extends BaseAuditableEntity {
     @Column(name = "target_stage", length = 30)
     private CustomerJourneyStage targetStage;
 
+    /** {@code CONDITION} only -- {@code null} means this is a legacy passthrough step (Phase Q's original behavior), preserved for backward compatibility -- see {@link JourneyExecutionRunner}'s Javadoc. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "condition_field", length = 60)
+    private ConditionField conditionField;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "condition_operator", length = 30)
+    private ConditionOperator conditionOperator;
+
+    @Column(name = "condition_value", length = 500)
+    private String conditionValue;
+
+    /**
+     * {@code CONDITION} only. Deliberately no foreign key to {@code journey_steps(id)} -- the live
+     * step graph is fully deleted and reinserted on every journey edit (see {@link
+     * CustomerJourneyService#update}), which would make a hard FK constraint fight that
+     * replace-all pattern; branch-target validity is instead enforced at the application layer,
+     * at save time, by {@code CustomerJourneyService} (section 8's explicit requirement) --
+     * mirroring {@code JourneyActionAttempt#getStepId()}'s identical, already-established
+     * reasoning for not using a DB-level FK here.
+     */
+    @Column(name = "on_true_step_id")
+    private UUID onTrueStepId;
+
+    @Column(name = "on_false_step_id")
+    private UUID onFalseStepId;
+
+    /** {@code SEND_MESSAGE} only -- defaults to {@link ChannelSelectionMode#FIXED} at the column level so every row written before this phase keeps behaving exactly as before. */
+    @NotNull
+    @Enumerated(EnumType.STRING)
+    @Column(name = "channel_selection_mode", nullable = false, length = 20)
+    private ChannelSelectionMode channelSelectionMode = ChannelSelectionMode.FIXED;
+
+    /** {@code SEND_MESSAGE} only, optional -- a minor {@code SmartChannelSelector} scoring input, never used in {@code FIXED} mode. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "action_hint", length = 20)
+    private ActionHint actionHint;
+
     public UUID getId() {
         return id;
     }
@@ -136,5 +174,61 @@ public class JourneyStep extends BaseAuditableEntity {
 
     public void setTargetStage(CustomerJourneyStage targetStage) {
         this.targetStage = targetStage;
+    }
+
+    public ConditionField getConditionField() {
+        return conditionField;
+    }
+
+    public void setConditionField(ConditionField conditionField) {
+        this.conditionField = conditionField;
+    }
+
+    public ConditionOperator getConditionOperator() {
+        return conditionOperator;
+    }
+
+    public void setConditionOperator(ConditionOperator conditionOperator) {
+        this.conditionOperator = conditionOperator;
+    }
+
+    public String getConditionValue() {
+        return conditionValue;
+    }
+
+    public void setConditionValue(String conditionValue) {
+        this.conditionValue = conditionValue;
+    }
+
+    public UUID getOnTrueStepId() {
+        return onTrueStepId;
+    }
+
+    public void setOnTrueStepId(UUID onTrueStepId) {
+        this.onTrueStepId = onTrueStepId;
+    }
+
+    public UUID getOnFalseStepId() {
+        return onFalseStepId;
+    }
+
+    public void setOnFalseStepId(UUID onFalseStepId) {
+        this.onFalseStepId = onFalseStepId;
+    }
+
+    public ChannelSelectionMode getChannelSelectionMode() {
+        return channelSelectionMode;
+    }
+
+    public void setChannelSelectionMode(ChannelSelectionMode channelSelectionMode) {
+        this.channelSelectionMode = channelSelectionMode;
+    }
+
+    public ActionHint getActionHint() {
+        return actionHint;
+    }
+
+    public void setActionHint(ActionHint actionHint) {
+        this.actionHint = actionHint;
     }
 }

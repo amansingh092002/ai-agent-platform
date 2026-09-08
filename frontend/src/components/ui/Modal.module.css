@@ -1,12 +1,13 @@
 .overlay {
   position: fixed;
   inset: 0;
-  background: rgba(15, 23, 42, 0.4);
+  background: var(--color-overlay);
   display: flex;
   align-items: center;
   justify-content: center;
   padding: var(--space-4);
-  z-index: 100;
+  z-index: var(--z-modal);
+  animation: overlayIn var(--transition-base) var(--ease-standard);
 }
 
 .dialog {
@@ -16,7 +17,25 @@
   overflow-y: auto;
   background: var(--color-surface);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow-lg);
+  animation: dialogIn var(--transition-base) var(--ease-standard);
+}
+
+.dialog:focus-visible {
+  outline: none;
+}
+
+@keyframes overlayIn {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes dialogIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
 }
 
 .header {
@@ -28,21 +47,28 @@
 }
 
 .title {
-  font-size: 1rem;
-  font-weight: 600;
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
 }
 
 .close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
   border: none;
+  border-radius: var(--radius-sm);
   background: transparent;
   font-size: 1.25rem;
   line-height: 1;
   cursor: pointer;
   color: var(--color-text-muted);
-  padding: var(--space-1);
+  transition: background-color var(--transition-fast) var(--ease-standard), color var(--transition-fast) var(--ease-standard);
 }
 .close:hover {
   color: var(--color-text);
+  background: var(--color-bg);
 }
 
 .body {

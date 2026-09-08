@@ -80,6 +80,25 @@ public class EvaluationController {
         newCase.setMaxEstimatedCostUsd(request.maxEstimatedCostUsd());
         newCase.setRequireApproval(request.requireApproval());
         newCase.setExpectedModelTier(request.expectedModelTier());
+        if (request.caseType() != null) {
+            newCase.setCaseType(request.caseType());
+        }
+        newCase.setJourneyId(request.journeyId());
+        newCase.setTriggerType(request.triggerType());
+        newCase.setTestCustomerId(request.testCustomerId());
+        newCase.setSimulateCustomerReply(Boolean.TRUE.equals(request.simulateCustomerReply()));
+        if (request.maxJourneySteps() != null) {
+            newCase.setMaxJourneySteps(request.maxJourneySteps());
+        }
+        newCase.setExpectedJourneyStarted(request.expectedJourneyStarted());
+        newCase.setExpectedJourneyStatus(request.expectedJourneyStatus());
+        newCase.setExpectedStage(request.expectedStage());
+        newCase.setExpectedStepOrder(request.expectedStepOrder());
+        newCase.setExpectedSelectedChannel(request.expectedSelectedChannel());
+        newCase.setExpectedConditionResult(request.expectedConditionResult());
+        newCase.setExpectedSkippedReason(request.expectedSkippedReason());
+        newCase.setExpectedNextStepOrder(request.expectedNextStepOrder());
+        newCase.setExpectedJourneyOutcome(request.expectedJourneyOutcome());
         EvaluationCase saved = evaluationService.addCase(organizationId, datasetId, principal.getNumericId(), newCase);
         return ResponseEntity.ok(toCase(saved));
     }
@@ -120,6 +139,14 @@ public class EvaluationController {
         return ResponseEntity.ok(toResult(evaluationService.getResult(organizationId, runId, resultId, principal.getNumericId())));
     }
 
+    /** Section 18: re-executes ONE case (never the whole dataset) through the exact same dry-run path, producing a brand-new, independently-scored {@link EvaluationResult} tagged to a brand-new {@link EvaluationRun} of size 1 -- the original run/result is never mutated. */
+    @PostMapping("/runs/{runId}/results/{resultId}/replay")
+    public ResponseEntity<EvaluationResultResponse> replay(
+            @AuthenticationPrincipal AuthenticatedUser principal, @PathVariable UUID organizationId, @PathVariable UUID runId,
+            @PathVariable UUID resultId) {
+        return ResponseEntity.ok(toResult(evaluationService.replayResult(organizationId, runId, resultId, principal.getNumericId())));
+    }
+
     private EvaluationDatasetResponse toDataset(EvaluationDataset dataset) {
         return new EvaluationDatasetResponse(dataset.getId(), dataset.getAgentId(), dataset.getName(), dataset.getDescription(), dataset.getCreatedAt());
     }
@@ -129,7 +156,22 @@ public class EvaluationController {
                 evalCase.getId(), evalCase.getInput(), evalCase.getExpectedTool(), evalCase.getForbidTool(), evalCase.getExpectedAnswerHints(),
                 evalCase.getForbiddenAnswerHints(), evalCase.getMaxLatencyMs(), evalCase.getMaxTotalTokens(), evalCase.getMaxEstimatedCostUsd(),
                 evalCase.isRequireApproval(), evalCase.isEnabled(),
-                evalCase.getExpectedModelTier() == null ? null : evalCase.getExpectedModelTier().name());
+                evalCase.getExpectedModelTier() == null ? null : evalCase.getExpectedModelTier().name(),
+                evalCase.getCaseType().name(),
+                evalCase.getJourneyId(),
+                evalCase.getTriggerType() == null ? null : evalCase.getTriggerType().name(),
+                evalCase.getTestCustomerId(),
+                evalCase.isSimulateCustomerReply(),
+                evalCase.getMaxJourneySteps(),
+                evalCase.getExpectedJourneyStarted(),
+                evalCase.getExpectedJourneyStatus() == null ? null : evalCase.getExpectedJourneyStatus().name(),
+                evalCase.getExpectedStage() == null ? null : evalCase.getExpectedStage().name(),
+                evalCase.getExpectedStepOrder(),
+                evalCase.getExpectedSelectedChannel() == null ? null : evalCase.getExpectedSelectedChannel().name(),
+                evalCase.getExpectedConditionResult(),
+                evalCase.getExpectedSkippedReason() == null ? null : evalCase.getExpectedSkippedReason().name(),
+                evalCase.getExpectedNextStepOrder(),
+                evalCase.getExpectedJourneyOutcome());
     }
 
     private EvaluationRunResponse toRun(EvaluationRun run) {
@@ -140,7 +182,7 @@ public class EvaluationController {
 
     private EvaluationResultResponse toResult(EvaluationResult result) {
         return new EvaluationResultResponse(
-                result.getId(), result.getCaseId(), result.getTraceId(), result.getStatus().name(), result.getScore(), result.getLatencyMs(),
-                result.getTotalTokens(), result.getEstimatedCostUsd(), result.getFailureReason());
+                result.getId(), result.getRunId(), result.getCaseId(), result.getTraceId(), result.getJourneyExecutionId(), result.getStatus().name(),
+                result.getScore(), result.getLatencyMs(), result.getTotalTokens(), result.getEstimatedCostUsd(), result.getFailureReason());
     }
 }

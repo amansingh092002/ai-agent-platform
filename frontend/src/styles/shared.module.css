@@ -1,0 +1,39 @@
+/*
+ * Composable CSS-Modules primitives (Phase R2). Not a component -- other `*.module.css` files
+ * `composes` their own locally-named classes from these, e.g.:
+ *
+ *   .submitError {
+ *     composes: error from '../../styles/shared.module.css';
+ *   }
+ *
+ * This keeps every call site's existing className references (and therefore every test that
+ * doesn't assert on styling) completely unchanged, while the actual visual definition of the
+ * ~16 hand-copied "inline form banner" blocks and ~10 hand-copied ".table" blocks that existed
+ * before this phase now lives in exactly one place. Prefer the real `<Alert>` component
+ * (components/ui/Alert.tsx) for new code -- these exist to consolidate the pre-existing
+ * `<p className={styles.error}>` convention without having to touch call sites in every page.
+ */
+
+.error {
+  font-size: var(--font-size-sm);
+  color: var(--color-danger);
+  background: var(--color-danger-soft);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--color-danger);
+}
+
+.success {
+  font-size: var(--font-size-sm);
+  color: var(--color-success);
+  background: var(--color-success-soft);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--color-success);
+}
+
+.formActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}

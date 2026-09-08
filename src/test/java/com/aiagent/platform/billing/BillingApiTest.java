@@ -117,7 +117,13 @@ class BillingApiTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + memberToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.plan").value("FREE"))
-                .andExpect(jsonPath("$.subscriptionStatus").value("NONE"));
+                .andExpect(jsonPath("$.subscriptionStatus").value("NONE"))
+                // Phase R1: the frontend needs these to know whether to show a channel in nav at
+                // all vs. a "Not included in your plan" state -- FREE has none of them.
+                .andExpect(jsonPath("$.whatsappEnabled").value(false))
+                .andExpect(jsonPath("$.instagramEnabled").value(false))
+                .andExpect(jsonPath("$.voiceEnabled").value(false))
+                .andExpect(jsonPath("$.journeyAutomationEnabled").value(false));
     }
 
     @Test

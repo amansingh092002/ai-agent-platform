@@ -154,6 +154,7 @@ public class GoogleCalendarBookingProvider implements BookingProvider {
         appointment.setOrganizationId(request.organizationId());
         appointment.setAgentId(request.agentId());
         appointment.setConversationId(request.conversationId());
+        appointment.setCustomerId(request.customerId());
         appointment.setCustomerName(request.customerName());
         appointment.setCustomerEmail(request.customerEmail());
         appointment.setCustomerPhone(request.customerPhone());

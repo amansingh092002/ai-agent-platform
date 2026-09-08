@@ -8,11 +8,9 @@ import java.util.UUID;
 
 /**
  * The Customer 360 view (section 47) -- aggregates existing information (channel identities,
- * leads, journey executions), never duplicates it. Conversations/appointments are intentionally
- * not embedded in V1 (a documented scope trim, not an oversight -- see the phase report):
- * {@code Conversation} has no {@code customerId} column, so listing "every conversation for this
- * customer" would require joining through every channel identity's own conversation-lookup path
- * per channel, which was deferred to keep this phase's scope bounded.
+ * leads, journey executions), never duplicates it. Conversations/appointments are surfaced
+ * separately via {@code Customer360Service#getTimeline} (Phase Q1's unified activity timeline,
+ * paginated) rather than embedded here, to keep this profile response a fixed, small shape.
  */
 public record CustomerProfileResponse(
         UUID id,

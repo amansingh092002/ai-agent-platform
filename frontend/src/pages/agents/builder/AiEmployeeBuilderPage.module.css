@@ -1,0 +1,120 @@
+.breadcrumbRow {
+  margin-bottom: var(--space-4);
+}
+
+.header {
+  margin-bottom: var(--space-6);
+}
+
+.title {
+  font-size: var(--font-size-3xl);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: -0.01em;
+}
+
+.subtitle {
+  margin-top: var(--space-1);
+  font-size: var(--font-size-base);
+  color: var(--color-text-secondary);
+  max-width: 60ch;
+}
+
+.stepper {
+  list-style: none;
+  margin: 0 0 var(--space-6);
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-2);
+  box-shadow: var(--shadow-xs);
+}
+
+.stepperItem {
+  flex: 1;
+  min-width: 92px;
+}
+
+.stepperButton {
+  all: unset;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--space-2);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  text-align: center;
+  transition: background-color var(--transition-fast) var(--ease-standard);
+}
+
+.stepperButton:hover:not(:disabled) {
+  background: var(--color-bg);
+}
+
+.stepperButton:disabled {
+  cursor: not-allowed;
+}
+
+.stepperButton:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.stepperDot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--color-bg);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-bold);
+}
+
+.stepperButton[data-current='true'] .stepperDot {
+  background: var(--brand-gradient);
+  color: #fff;
+  box-shadow: 0 4px 10px rgba(91, 79, 240, 0.3);
+}
+
+.stepperButton[data-completed='true'] .stepperDot {
+  background: var(--color-success-soft);
+  color: var(--color-success);
+}
+
+.stepperLabel {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.stepperButton[data-current='true'] .stepperLabel {
+  color: var(--color-text);
+  font-weight: var(--font-weight-semibold);
+}
+
+.stepBody {
+  max-width: 720px;
+}
+
+@media (max-width: 768px) {
+  .stepperLabel {
+    display: none;
+  }
+
+  .stepperItem {
+    min-width: 0;
+  }
+}

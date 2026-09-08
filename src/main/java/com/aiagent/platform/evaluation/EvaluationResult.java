@@ -34,6 +34,10 @@ public class EvaluationResult {
     @Column(name = "trace_id")
     private UUID traceId;
 
+    /** Phase Q1.1: the {@code JourneyExecution} this case's journey-case run produced, if any -- lets the frontend jump straight to the existing Journey Execution detail page, exactly like {@link #traceId} already does for the Trace detail page. {@code null} for a {@code CHAT} case, or a {@code JOURNEY} case whose execution was never created (see {@code EvaluationCase#getExpectedJourneyStarted()}). */
+    @Column(name = "journey_execution_id")
+    private UUID journeyExecutionId;
+
     @NotNull
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)
@@ -87,6 +91,14 @@ public class EvaluationResult {
 
     public void setTraceId(UUID traceId) {
         this.traceId = traceId;
+    }
+
+    public UUID getJourneyExecutionId() {
+        return journeyExecutionId;
+    }
+
+    public void setJourneyExecutionId(UUID journeyExecutionId) {
+        this.journeyExecutionId = journeyExecutionId;
     }
 
     public EvaluationResultStatus getStatus() {

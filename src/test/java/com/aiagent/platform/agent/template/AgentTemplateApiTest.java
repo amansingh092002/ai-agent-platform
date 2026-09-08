@@ -74,7 +74,7 @@ class AgentTemplateApiTest {
     }
 
     @Test
-    void anyActiveMemberCanListTheThreeTemplates() throws Exception {
+    void anyActiveMemberCanListEveryTemplateIncludingTheR3FunctionTemplates() throws Exception {
         String token = registerAndLogin("template" + UUID.randomUUID());
         OrganizationResponse org = createOrganization(token, "Template Org");
 
@@ -86,7 +86,12 @@ class AgentTemplateApiTest {
         assertThat(result.getResponse().getContentAsString())
                 .contains("\"HEALTHCARE_RECEPTIONIST\"")
                 .contains("\"REAL_ESTATE_SALES\"")
-                .contains("\"GENERIC\"");
+                .contains("\"GENERIC\"")
+                .contains("\"SALES\"")
+                .contains("\"CUSTOMER_SUPPORT\"")
+                .contains("\"LEAD_QUALIFICATION\"")
+                .contains("\"APPOINTMENT_SETTER\"")
+                .contains("\"FOLLOW_UP\"");
     }
 
     @Test

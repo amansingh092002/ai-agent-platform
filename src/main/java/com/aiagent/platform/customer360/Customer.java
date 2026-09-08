@@ -1,8 +1,11 @@
 package com.aiagent.platform.customer360;
 
 import com.aiagent.platform.common.persistence.BaseAuditableEntity;
+import com.aiagent.platform.conversation.ConversationChannel;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -39,6 +42,11 @@ public class Customer extends BaseAuditableEntity {
     @Column(name = "primary_lead_id")
     private UUID primaryLeadId;
 
+    /** Phase Q1: an explicit customer preference, boosting {@code SmartChannelSelector}'s ranking among already-eligible channels only -- never overrides {@code ChannelEntitlementResolver}'s entitlement/consent decision (see that class's Javadoc). {@code null} means no stated preference. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "preferred_channel", length = 30)
+    private ConversationChannel preferredChannel;
+
     public UUID getId() {
         return id;
     }
@@ -65,5 +73,13 @@ public class Customer extends BaseAuditableEntity {
 
     public void setPrimaryLeadId(UUID primaryLeadId) {
         this.primaryLeadId = primaryLeadId;
+    }
+
+    public ConversationChannel getPreferredChannel() {
+        return preferredChannel;
+    }
+
+    public void setPreferredChannel(ConversationChannel preferredChannel) {
+        this.preferredChannel = preferredChannel;
     }
 }

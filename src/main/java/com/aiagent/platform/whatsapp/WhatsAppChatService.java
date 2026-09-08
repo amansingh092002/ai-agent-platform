@@ -5,6 +5,7 @@ import com.aiagent.platform.conversation.Conversation;
 import com.aiagent.platform.conversation.ConversationChannel;
 import com.aiagent.platform.conversation.ConversationRepository;
 import com.aiagent.platform.conversation.ConversationStatus;
+import com.aiagent.platform.customer360.CustomerIdentityService;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -39,16 +40,19 @@ public class WhatsAppChatService {
     private final ConversationRepository conversationRepository;
     private final ChatService chatService;
     private final WhatsAppOutboundDispatcher outboundDispatcher;
+    private final CustomerIdentityService customerIdentityService;
     private final TransactionTemplate transactionTemplate;
 
     public WhatsAppChatService(
             ConversationRepository conversationRepository,
             ChatService chatService,
             WhatsAppOutboundDispatcher outboundDispatcher,
+            CustomerIdentityService customerIdentityService,
             PlatformTransactionManager transactionManager) {
         this.conversationRepository = conversationRepository;
         this.chatService = chatService;
         this.outboundDispatcher = outboundDispatcher;
+        this.customerIdentityService = customerIdentityService;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
@@ -59,15 +63,35 @@ public class WhatsAppChatService {
      * error) is caught and logged so the webhook handler can always safely acknowledge Meta.
      */
     public void handleInboundMessage(UUID organizationId, UUID agentId, String fromPhone, String text) {
+        handleInboundMessage(organizationId, agentId, fromPhone, text, false);
+    }
+
+    /**
+     * Phase Q1.1: {@code dryRun=true} only when this call originates from journey evaluation (see
+     * {@code JourneyActionExecutor}/{@code EvaluationRunner}'s journey-case path) -- never during a
+     * real webhook delivery. Resolving/creating the conversation still happens for real (a harmless
+     * new row scoped to the evaluation's own organization, exactly like {@code EvaluationRunner}'s
+     * existing CHAT-case path already creates a real {@code Conversation} per case), and {@code
+     * ChatService#sendMessage}'s own {@code dryRun} flag still simulates every tool's real side
+     * effect exactly as it already does for Phase L. The ONE additional thing dry-run mode does
+     * here that {@code ChatService} alone cannot: it skips {@link WhatsAppOutboundDispatcher},
+     * since a channel's own outbound push happens outside {@code AgentRuntime}/tools entirely --
+     * without this, a dry-run evaluation would still send a real WhatsApp message.
+     */
+    public void handleInboundMessage(UUID organizationId, UUID agentId, String fromPhone, String text, boolean dryRun) {
         try {
             Conversation conversation = resolveOrCreateConversation(organizationId, agentId, fromPhone);
-            ChatService.ChatResult result = chatService.sendMessage(agentId, conversation.getId(), text);
+            ChatService.ChatResult result = chatService.sendMessage(agentId, conversation.getId(), text, dryRun);
             String outboundText = switch (result.state()) {
                 case COMPLETED -> result.assistantMessage().getContent();
                 case APPROVAL_REQUIRED -> result.safeMessage();
                 case FAILED -> result.safeMessage();
             };
-            outboundDispatcher.dispatchFinalResponse(conversation, outboundText);
+            if (dryRun) {
+                log.info("Dry-run WhatsApp dispatch simulated (no real message sent) organizationId={} agentId={}", organizationId, agentId);
+            } else {
+                outboundDispatcher.dispatchFinalResponse(conversation, outboundText);
+            }
         } catch (RuntimeException ex) {
             log.error("Failed to process inbound WhatsApp message organizationId={} agentId={}", organizationId, agentId, ex);
         }
@@ -85,6 +109,12 @@ public class WhatsAppChatService {
                     conversation.setVisitorId(visitorId);
                     conversation.setChannel(ConversationChannel.WHATSAPP);
                     conversation.setStatus(ConversationStatus.ACTIVE);
+                    // Phase Q1: fromPhone is Meta's own verified sender identity (see this method's
+                    // caller), so this is the same phone-native, provider-verified trusted-match rule
+                    // CustomerIdentityService already applies for every other WhatsApp/Voice identity.
+                    conversation.setCustomerId(
+                            customerIdentityService.resolveOrCreateChannelIdentity(organizationId, ConversationChannel.WHATSAPP, fromPhone, true)
+                                    .getCustomerId());
                     return conversationRepository.save(conversation);
                 }));
     }

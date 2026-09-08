@@ -1,5 +1,7 @@
 import { apiClient } from './client'
 import type {
+  AcceptInvitationRequest,
+  AuthMeResponse,
   AuthTokenResponse,
   ForgotPasswordRequest,
   LoginRequest,
@@ -15,6 +17,11 @@ import type {
 export const authApi = {
   register: (request: RegisterRequest) =>
     apiClient.post<RegisterResponse>('/api/auth/register', request).then((r) => r.data),
+
+  me: () => apiClient.get<AuthMeResponse>('/api/auth/me').then((r) => r.data),
+
+  acceptInvitation: (request: AcceptInvitationRequest) =>
+    apiClient.post<MessageResponse>('/api/auth/invitations/accept', request).then((r) => r.data),
 
   login: (request: LoginRequest) => apiClient.post<AuthTokenResponse>('/api/auth/login', request).then((r) => r.data),
 

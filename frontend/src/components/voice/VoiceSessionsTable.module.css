@@ -1,5 +1,5 @@
 .tableScroll {
-  overflow-x: auto;
+  composes: scroll from '../../components/ui/Table.module.css';
   margin: calc(-1 * var(--space-5));
 }
 
@@ -9,9 +9,10 @@
 
 .table th {
   text-align: left;
-  font-size: 0.75rem;
+  font-size: var(--font-size-xs);
   text-transform: uppercase;
   letter-spacing: 0.03em;
+  font-weight: var(--font-weight-semibold);
   color: var(--color-text-muted);
   padding: var(--space-3) var(--space-5);
   border-bottom: 1px solid var(--color-border);
@@ -20,7 +21,7 @@
 .table td {
   padding: var(--space-3) var(--space-5);
   border-bottom: 1px solid var(--color-border);
-  font-size: 0.8rem;
+  font-size: var(--font-size-sm);
 }
 
 .table tr:last-child td {

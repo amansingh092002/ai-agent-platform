@@ -1,5 +1,6 @@
 package com.aiagent.platform.organization;
 
+import static org.hamcrest.Matchers.hasItem;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -178,5 +179,33 @@ class OrganizationApiTest {
     @Test
     void unauthenticatedRequestIsRejected() throws Exception {
         mockMvc.perform(get("/api/organizations")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void ownerSeesOwnRoleAndFullPermissionSetViaSelfMembershipEndpoint() throws Exception {
+        String token = registerAndLogin("selfowner" + UUID.randomUUID(), "password123");
+        OrganizationResponse org = createOrganization(token, "Self Membership Org");
+
+        mockMvc.perform(get("/api/organizations/" + org.id() + "/members/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.organizationId").value(org.id().toString()))
+                .andExpect(jsonPath("$.userId").exists())
+                .andExpect(jsonPath("$.roleName").value("OWNER"))
+                .andExpect(jsonPath("$.permissions", hasItem("ORGANIZATION_DELETE")))
+                .andExpect(jsonPath("$.permissions", hasItem("MEMBER_MANAGE")))
+                .andExpect(jsonPath("$.permissions", hasItem("AGENT_MANAGE")));
+    }
+
+    @Test
+    void aStrangerCannotReadSelfMembershipForAnOrganizationTheyDoNotBelongTo() throws Exception {
+        String ownerToken = registerAndLogin("privateowner" + UUID.randomUUID(), "password123");
+        OrganizationResponse org = createOrganization(ownerToken, "Private Membership Org");
+
+        String strangerToken = registerAndLogin("outsider" + UUID.randomUUID(), "password123");
+
+        mockMvc.perform(get("/api/organizations/" + org.id() + "/members/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + strangerToken))
+                .andExpect(status().isNotFound());
     }
 }

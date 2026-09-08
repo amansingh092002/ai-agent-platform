@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { renderHook, act } from '@testing-library/react'
+import { renderHook, act, waitFor } from '@testing-library/react'
 import { AuthProvider, useAuth } from './AuthContext'
 import { authApi } from '../api/auth'
 import { tokenStorage } from '../utils/tokenStorage'
@@ -10,6 +10,7 @@ vi.mock('../api/auth', () => ({
     login: vi.fn(),
     register: vi.fn(),
     logout: vi.fn(),
+    me: vi.fn(),
   },
 }))
 
@@ -60,6 +61,7 @@ describe('AuthContext', () => {
     vi.mocked(tokenStorage.clear)()
     vi.mocked(userStorage.clear)()
     vi.clearAllMocks()
+    vi.mocked(authApi.me).mockResolvedValue({ userId: 1, username: 'someone', email: 'someone@example.com', platformRole: 'CLIENT' })
   })
 
   it('starts unauthenticated with no stored tokens', () => {
@@ -138,6 +140,46 @@ describe('AuthContext', () => {
     expect(result.current.user).toBeNull()
     expect(tokenStorage.clear).toHaveBeenCalled()
     expect(userStorage.clear).toHaveBeenCalled()
+  })
+
+  it('fetches platformRole after login, and clears it again on logout', async () => {
+    vi.mocked(authApi.login).mockResolvedValue({
+      accessToken: makeJwt('user-admin'),
+      refreshToken: 'refresh-admin',
+      tokenType: 'Bearer',
+      expiresIn: 900,
+    })
+    vi.mocked(authApi.me).mockResolvedValue({ userId: 1, username: 'eve', email: 'eve@example.com', platformRole: 'ADMIN' })
+
+    const { result } = renderHook(() => useAuth(), { wrapper: AuthProvider })
+    await act(async () => {
+      await result.current.login('eve', 'password123')
+    })
+
+    await waitFor(() => expect(result.current.platformRole).toBe('ADMIN'))
+
+    await act(async () => {
+      await result.current.logout()
+    })
+    expect(result.current.platformRole).toBeNull()
+  })
+
+  it('never guesses a platformRole when /me fails -- leaves it null rather than defaulting', async () => {
+    vi.mocked(authApi.login).mockResolvedValue({
+      accessToken: makeJwt('user-fail'),
+      refreshToken: 'refresh-fail',
+      tokenType: 'Bearer',
+      expiresIn: 900,
+    })
+    vi.mocked(authApi.me).mockRejectedValue(new Error('network error'))
+
+    const { result } = renderHook(() => useAuth(), { wrapper: AuthProvider })
+    await act(async () => {
+      await result.current.login('failuser', 'password123')
+    })
+
+    await waitFor(() => expect(result.current.isPlatformRoleLoading).toBe(false))
+    expect(result.current.platformRole).toBeNull()
   })
 
   it('logout still clears local session state even if the server call fails', async () => {

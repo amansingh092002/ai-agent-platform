@@ -5,40 +5,66 @@
 }
 
 .card {
-  padding: 0;
-  overflow: hidden;
-}
-
-.cardButton {
   all: unset;
-  display: block;
-  width: 100%;
-  padding: var(--space-5);
-  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
   box-sizing: border-box;
+  width: 100%;
+  cursor: pointer;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-5);
+  box-shadow: var(--shadow-xs);
+  transition:
+    box-shadow var(--transition-base) var(--ease-standard),
+    border-color var(--transition-base) var(--ease-standard),
+    transform var(--transition-base) var(--ease-standard);
 }
 
-.cardButton:hover {
-  background: var(--color-bg);
+.card:hover {
+  box-shadow: var(--shadow-md);
+  border-color: var(--color-border-strong);
+  transform: translateY(-1px);
+}
+
+.card:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-md);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+  margin-bottom: var(--space-3);
 }
 
 .name {
-  font-weight: 700;
-  font-size: 1rem;
+  font-weight: var(--font-weight-semibold);
+  font-size: var(--font-size-lg);
+  color: var(--color-text);
 }
 
 .description {
   margin-top: var(--space-1);
-  font-size: 0.8rem;
+  font-size: var(--font-size-sm);
   color: var(--color-text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  max-width: 100%;
 }
 
 .meta {
   margin-top: var(--space-3);
-  font-size: 0.8rem;
+  font-size: var(--font-size-xs);
   color: var(--color-text-muted);
 }
 
@@ -49,15 +75,9 @@
 }
 
 .formError {
-  font-size: 0.85rem;
-  color: var(--color-danger);
-  background: var(--color-danger-soft);
-  border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-3);
+  composes: error from '../../styles/shared.module.css';
 }
 
 .formActions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-2);
+  composes: formActions from '../../styles/shared.module.css';
 }

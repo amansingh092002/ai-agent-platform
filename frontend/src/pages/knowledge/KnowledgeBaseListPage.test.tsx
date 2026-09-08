@@ -17,6 +17,18 @@ vi.mock('../../hooks/useCurrentOrganization', () => ({
   useCurrentOrganization: () => ({ organizationId: 'org-1', organization: undefined, isLoading: false }),
 }))
 
+vi.mock('../../context/UiModeContext', () => ({
+  useUiMode: () => ({
+    roleName: 'OWNER',
+    permissions: new Set(),
+    hasPermission: () => true,
+    canAccessAdmin: true,
+    mode: 'admin',
+    isLoading: false,
+    error: null,
+  }),
+}))
+
 const mockNavigate = vi.fn()
 vi.mock('react-router-dom', async () => {
   const actual = await vi.importActual<typeof import('react-router-dom')>('react-router-dom')

@@ -43,7 +43,10 @@ public class SecurityConfig {
         "/api/auth/login",
         "/api/auth/refresh",
         "/api/auth/forgot-password",
-        "/api/auth/reset-password"
+        "/api/auth/reset-password",
+        // Phase R1.1: the invitation token itself IS the authorization -- an invited client has
+        // no account (and therefore no JWT) until this call succeeds.
+        "/api/auth/invitations/accept"
     };
 
     /**

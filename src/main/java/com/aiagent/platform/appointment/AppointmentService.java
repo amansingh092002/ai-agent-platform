@@ -143,8 +143,9 @@ public class AppointmentService {
                     "Your calendar integration needs attention. Please reconnect Google Calendar and try again.");
         }
 
+        UUID customerId = conversationRepository.findById(conversationId).map(Conversation::getCustomerId).orElse(null);
         BookingRequest request = new BookingRequest(
-                organizationId, agentId, conversationId, customerName, customerEmail, customerPhone, startTime, endTime, zone.getId());
+                organizationId, agentId, conversationId, customerId, customerName, customerEmail, customerPhone, startTime, endTime, zone.getId());
         BookingResult result = resolution.provider().book(request, config);
         if (result.success()) {
             outcomeEventService.record(

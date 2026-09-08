@@ -24,4 +24,9 @@ public interface AppointmentRepository extends JpaRepository<Appointment, UUID> 
     List<Appointment> findByOrganizationIdOrderByCreatedAtDesc(UUID organizationId);
 
     List<Appointment> findByOrganizationIdAndAgentIdOrderByCreatedAtDesc(UUID organizationId, UUID agentId);
+
+    /** Phase Q1: Customer 360 timeline + the {@code appointment.status}/{@code appointment.scheduledAt} condition fields -- see {@code ConditionContextBuilder}. */
+    List<Appointment> findByOrganizationIdAndCustomerIdOrderByCreatedAtDesc(UUID organizationId, UUID customerId);
+
+    java.util.Optional<Appointment> findTopByOrganizationIdAndCustomerIdOrderByCreatedAtDesc(UUID organizationId, UUID customerId);
 }

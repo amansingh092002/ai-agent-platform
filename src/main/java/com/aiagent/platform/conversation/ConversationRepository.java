@@ -18,6 +18,9 @@ public interface ConversationRepository extends JpaRepository<Conversation, UUID
     /** Same scoping guarantee, keyed by organization instead of agent -- used by the dashboard conversation-detail endpoint. */
     Optional<Conversation> findByIdAndOrganizationId(UUID id, UUID organizationId);
 
+    /** Phase Q1: Customer 360 timeline's CONVERSATION activity source + {@code ConditionContextBuilder}'s "most recent conversation" lookups. */
+    List<Conversation> findByOrganizationIdAndCustomerIdOrderByCreatedAtDesc(UUID organizationId, UUID customerId);
+
     /** DB-side count for dashboard summaries -- never loads the underlying rows. */
     long countByOrganizationId(UUID organizationId);
 

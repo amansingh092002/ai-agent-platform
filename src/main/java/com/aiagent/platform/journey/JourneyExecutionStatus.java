@@ -6,8 +6,11 @@ package com.aiagent.platform.journey;
  * JourneyExecutionRepository#claimDue}'s Javadoc for the exact multi-instance-safe mechanism).
  * {@code PROCESSING} should be transient (one bounded action, then the runner persists the next
  * state); a process crash between claim and persist leaving a row stuck in {@code PROCESSING} is
- * a documented V1 limitation requiring manual recovery, not an automated sweep (see the phase
- * report's "remaining limitations").
+ * detected by age via {@link JourneyExecution#getProcessingStartedAt()} and swept to {@code
+ * FAILED} (with {@code endedReason = "PROCESSING_TIMEOUT_MANUAL_REVIEW"}) by {@link
+ * JourneyScheduler}'s recovery pass -- deliberately NEVER auto-retried, since whether the crashed
+ * worker's action (e.g. a WhatsApp send) actually went out is unknown and blindly retrying could
+ * double-send (see that scheduler's Javadoc).
  */
 public enum JourneyExecutionStatus {
     PENDING,

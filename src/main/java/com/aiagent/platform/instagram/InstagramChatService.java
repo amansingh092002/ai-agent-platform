@@ -5,6 +5,7 @@ import com.aiagent.platform.conversation.Conversation;
 import com.aiagent.platform.conversation.ConversationChannel;
 import com.aiagent.platform.conversation.ConversationRepository;
 import com.aiagent.platform.conversation.ConversationStatus;
+import com.aiagent.platform.customer360.CustomerIdentityService;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -40,16 +41,19 @@ public class InstagramChatService {
     private final ConversationRepository conversationRepository;
     private final ChatService chatService;
     private final InstagramOutboundDispatcher outboundDispatcher;
+    private final CustomerIdentityService customerIdentityService;
     private final TransactionTemplate transactionTemplate;
 
     public InstagramChatService(
             ConversationRepository conversationRepository,
             ChatService chatService,
             InstagramOutboundDispatcher outboundDispatcher,
+            CustomerIdentityService customerIdentityService,
             PlatformTransactionManager transactionManager) {
         this.conversationRepository = conversationRepository;
         this.chatService = chatService;
         this.outboundDispatcher = outboundDispatcher;
+        this.customerIdentityService = customerIdentityService;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
@@ -60,15 +64,24 @@ public class InstagramChatService {
      * error) is caught and logged so the webhook handler can always safely acknowledge Meta.
      */
     public void handleInboundMessage(UUID organizationId, UUID agentId, String externalUserId, String text) {
+        handleInboundMessage(organizationId, agentId, externalUserId, text, false);
+    }
+
+    /** Phase Q1.1: mirrors {@code WhatsAppChatService}'s identical dry-run overload exactly -- see that class's Javadoc. */
+    public void handleInboundMessage(UUID organizationId, UUID agentId, String externalUserId, String text, boolean dryRun) {
         try {
             Conversation conversation = resolveOrCreateConversation(organizationId, agentId, externalUserId);
-            ChatService.ChatResult result = chatService.sendMessage(agentId, conversation.getId(), text);
+            ChatService.ChatResult result = chatService.sendMessage(agentId, conversation.getId(), text, dryRun);
             String outboundText = switch (result.state()) {
                 case COMPLETED -> result.assistantMessage().getContent();
                 case APPROVAL_REQUIRED -> result.safeMessage();
                 case FAILED -> result.safeMessage();
             };
-            outboundDispatcher.dispatchFinalResponse(conversation, outboundText);
+            if (dryRun) {
+                log.info("Dry-run Instagram dispatch simulated (no real message sent) organizationId={} agentId={}", organizationId, agentId);
+            } else {
+                outboundDispatcher.dispatchFinalResponse(conversation, outboundText);
+            }
         } catch (RuntimeException ex) {
             log.error("Failed to process inbound Instagram message organizationId={} agentId={}", organizationId, agentId, ex);
         }
@@ -86,6 +99,12 @@ public class InstagramChatService {
                     conversation.setVisitorId(visitorId);
                     conversation.setChannel(ConversationChannel.INSTAGRAM);
                     conversation.setStatus(ConversationStatus.ACTIVE);
+                    // Phase Q1: an IGSID is never a phone number, so this is never `verified` -- see
+                    // CustomerIdentityService's Javadoc for why Instagram identities always get their
+                    // own Customer rather than auto-linking to an existing one.
+                    conversation.setCustomerId(
+                            customerIdentityService.resolveOrCreateChannelIdentity(organizationId, ConversationChannel.INSTAGRAM, externalUserId, false)
+                                    .getCustomerId());
                     return conversationRepository.save(conversation);
                 }));
     }

@@ -6,6 +6,7 @@ import { Button } from '../../components/ui/Button'
 import { AsyncBoundary } from '../../components/ui/AsyncBoundary'
 import { FormField } from '../../components/ui/FormField'
 import { Select, Textarea, Input } from '../../components/ui/Input'
+import { Switch } from '../../components/ui/Switch'
 import { toFriendlyError } from '../../utils/errors'
 import type { AgentGuardrailPolicyResponse, PiiAction } from '../../types/guardrail'
 import styles from '../organizations/SettingsTabs.module.css'
@@ -126,14 +127,18 @@ function AgentGuardrailsForm({
       <FormField label="Maximum response length (characters)" htmlFor="agentMaxResponseLength" hint="Leave blank to use the organization's setting.">
         <Input id="agentMaxResponseLength" type="number" min={100} value={maxResponseLength} onChange={(e) => setMaxResponseLength(e.target.value)} />
       </FormField>
-      <label className={styles.checkboxRow}>
-        <input type="checkbox" checked={requireApprovalForAllTools} onChange={(e) => setRequireApprovalForAllTools(e.target.checked)} />
-        Require human approval before ANY tool runs for this agent
-      </label>
-      <label className={styles.checkboxRow}>
-        <input type="checkbox" checked={transferToHumanEnabled} onChange={(e) => setTransferToHumanEnabled(e.target.checked)} />
-        Allow this agent to hand off to a human
-      </label>
+      <Switch
+        id="agentRequireApprovalForAllTools"
+        checked={requireApprovalForAllTools}
+        onChange={(e) => setRequireApprovalForAllTools(e.target.checked)}
+        label="Require human approval before ANY tool runs for this agent"
+      />
+      <Switch
+        id="agentTransferToHumanEnabled"
+        checked={transferToHumanEnabled}
+        onChange={(e) => setTransferToHumanEnabled(e.target.checked)}
+        label="Allow this agent to hand off to a human"
+      />
 
       <div className={styles.formActions}>
         <Button type="submit" isLoading={isSaving}>

@@ -25,5 +25,9 @@ public record BillingResponse(
         boolean crmEnabled,
         boolean emailEnabled,
         boolean memoryEnabled,
-        boolean widgetEnabled) {
+        boolean widgetEnabled,
+        boolean whatsappEnabled,
+        boolean instagramEnabled,
+        boolean voiceEnabled,
+        boolean journeyAutomationEnabled) {
 }

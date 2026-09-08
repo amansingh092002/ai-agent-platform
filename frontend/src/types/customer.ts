@@ -33,3 +33,21 @@ export interface CustomerProfileResponse {
   journeyExecutions: JourneyExecutionResponse[]
   createdAt: string
 }
+
+export type CustomerActivityType = 'CONVERSATION' | 'LEAD' | 'APPOINTMENT' | 'JOURNEY_EXECUTION'
+
+/** Phase Q1's unified Customer 360 timeline entry (section 15). */
+export interface CustomerTimelineEntry {
+  type: CustomerActivityType
+  id: string
+  occurredAt: string
+  summary: string
+}
+
+export interface CustomerTimelineResponse {
+  entries: CustomerTimelineEntry[]
+  page: number
+  size: number
+  totalElements: number
+  hasMore: boolean
+}

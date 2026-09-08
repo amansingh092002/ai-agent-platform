@@ -2,6 +2,7 @@ import { apiClient } from './client'
 import type {
   CreateJourneyRequest,
   JourneyActionAttemptResponse,
+  JourneyConditionEvaluationResponse,
   JourneyExecutionResponse,
   JourneyResponse,
   UpdateJourneyRequest,
@@ -34,6 +35,11 @@ export const journeysApi = {
   listActionAttempts: (organizationId: string, executionId: string) =>
     apiClient
       .get<JourneyActionAttemptResponse[]>(`/api/organizations/${organizationId}/journeys/executions/${executionId}/attempts`)
+      .then((r) => r.data),
+
+  listConditionEvaluations: (organizationId: string, executionId: string) =>
+    apiClient
+      .get<JourneyConditionEvaluationResponse[]>(`/api/organizations/${organizationId}/journeys/executions/${executionId}/condition-evaluations`)
       .then((r) => r.data),
 
   cancelExecution: (organizationId: string, executionId: string) =>

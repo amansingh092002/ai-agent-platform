@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useAsync } from '../../hooks/useAsync'
+import { useUiMode } from '../../context/UiModeContext'
 import { knowledgeApi } from '../../api/knowledge'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { AsyncBoundary } from '../../components/ui/AsyncBoundary'
@@ -29,6 +30,8 @@ function formatFileSize(bytes: number): string {
 export function KnowledgeBaseDetailPage() {
   const { organizationId, knowledgeBaseId } = useParams<{ organizationId: string; knowledgeBaseId: string }>()
   const navigate = useNavigate()
+  const { mode } = useUiMode()
+  const isClient = mode === 'client'
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [isUploading, setIsUploading] = useState(false)
   const [uploadError, setUploadError] = useState<string | null>(null)
@@ -143,7 +146,7 @@ export function KnowledgeBaseDetailPage() {
                     <tr>
                       <th>Filename</th>
                       <th>Status</th>
-                      <th>Chunks</th>
+                      {!isClient && <th>Chunks</th>}
                       <th>Size</th>
                       <th>Uploaded</th>
                       <th></th>
@@ -155,11 +158,13 @@ export function KnowledgeBaseDetailPage() {
                         <td className={styles.nameCell}>{document.originalFilename}</td>
                         <td>
                           <Badge tone={STATUS_TONE[document.status]}>{document.status}</Badge>
-                          {document.status === 'FAILED' && document.processingError && (
-                            <p className={styles.processingError}>{document.processingError}</p>
+                          {document.status === 'FAILED' && (isClient || document.processingError) && (
+                            <p className={styles.processingError}>
+                              {isClient ? 'This document needs attention.' : document.processingError}
+                            </p>
                           )}
                         </td>
-                        <td>{document.chunkCount}</td>
+                        {!isClient && <td>{document.chunkCount}</td>}
                         <td>{formatFileSize(document.fileSize)}</td>
                         <td>{formatDateTime(document.createdAt)}</td>
                         <td>

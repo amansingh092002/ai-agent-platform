@@ -58,20 +58,33 @@ public class JourneyTriggerService {
 
     public void onTrustedEvent(
             UUID organizationId, UUID agentId, JourneyTriggerType triggerType, UUID customerId, UUID leadId, ConversationChannel sourceChannel) {
+        onTrustedEvent(organizationId, agentId, triggerType, customerId, leadId, sourceChannel, false);
+    }
+
+    /**
+     * Phase Q1.1: {@code isEvaluation=true} only from {@code JourneyEvaluationExecutor} -- marks
+     * the created execution atomically, in this SAME write, so there is never a window where a
+     * real-but-unmarked evaluation execution sits claimable by the real {@code JourneyScheduler}
+     * (see {@code V34}'s migration comment for the manual-E2E-discovered race this closes). Every
+     * existing caller (via the 6-arg overload above) is completely unaffected.
+     */
+    public void onTrustedEvent(
+            UUID organizationId, UUID agentId, JourneyTriggerType triggerType, UUID customerId, UUID leadId, ConversationChannel sourceChannel,
+            boolean isEvaluation) {
         if (customerId == null) {
             return;
         }
         try {
             List<CustomerJourney> journeys = journeyRepository.findByOrganizationIdAndTriggerTypeAndEnabledTrue(organizationId, triggerType);
             for (CustomerJourney journey : journeys) {
-                startExecution(journey, agentId, customerId, leadId, sourceChannel);
+                startExecution(journey, agentId, customerId, leadId, sourceChannel, isEvaluation);
             }
         } catch (RuntimeException ex) {
             log.error("Failed to evaluate journey triggers organizationId={} triggerType={}", organizationId, triggerType, ex);
         }
     }
 
-    private void startExecution(CustomerJourney journey, UUID agentId, UUID customerId, UUID leadId, ConversationChannel sourceChannel) {
+    private void startExecution(CustomerJourney journey, UUID agentId, UUID customerId, UUID leadId, ConversationChannel sourceChannel, boolean isEvaluation) {
         if (leadId != null && executionRepository.findByJourneyIdAndLeadId(journey.getId(), leadId).isPresent()) {
             return;
         }
@@ -91,9 +104,7 @@ public class JourneyTriggerService {
             return;
         }
         List<JourneyStepSnapshot> snapshot = steps.stream()
-                .map(s -> new JourneyStepSnapshot(
-                        s.getId(), s.getStepOrder(), s.getStepType(), s.getPreferredChannel(),
-                        deserializeChannelList(s.getFallbackChannels()), s.getWaitMinutes(), s.getPurpose(), s.getTargetStage()))
+                .map(s -> JourneyStepSnapshot.from(s, deserializeChannelList(s.getFallbackChannels())))
                 .toList();
 
         LocalDateTime now = LocalDateTime.now();
@@ -112,6 +123,7 @@ public class JourneyTriggerService {
             execution.setCurrentStepOrder(snapshot.get(0).stepOrder());
             execution.setStatus(JourneyExecutionStatus.PENDING);
             execution.setNextRunAt(now);
+            execution.setEvaluation(isEvaluation);
             execution.setTimezone("UTC");
             execution.setStartedAt(now);
             execution.setExpiresAt(now.plusMinutes(journey.getMaxDurationMinutes()));

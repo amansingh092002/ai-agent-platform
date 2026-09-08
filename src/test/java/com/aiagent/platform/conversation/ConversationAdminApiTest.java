@@ -1,5 +1,6 @@
 package com.aiagent.platform.conversation;
 
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -114,6 +115,10 @@ class ConversationAdminApiTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content.length()").value(1))
                 .andExpect(jsonPath("$.content[0].id").value(conversation.getId().toString()))
+                // Phase R1: the client-mode conversation list needs channel + customerId to show
+                // "Website visitor" / "View customer" instead of a raw id.
+                .andExpect(jsonPath("$.content[0].channel").value("WEB"))
+                .andExpect(jsonPath("$.content[0].customerId").value(nullValue()))
                 .andExpect(jsonPath("$.totalElements").value(1));
 
         mockMvc.perform(get("/api/organizations/" + org.id() + "/conversations/" + conversation.getId())

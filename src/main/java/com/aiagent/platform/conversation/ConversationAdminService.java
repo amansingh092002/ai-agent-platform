@@ -73,7 +73,9 @@ public class ConversationAdminService {
                 conversation.getStatus().name(),
                 conversation.getCreatedAt(),
                 conversation.getUpdatedAt(),
-                messages);
+                messages,
+                conversation.getChannel().name(),
+                conversation.getCustomerId());
     }
 
     private ConversationSummaryResponse toSummary(Conversation conversation) {
@@ -84,7 +86,9 @@ public class ConversationAdminService {
                 conversation.getVisitorId(),
                 conversation.getStatus().name(),
                 conversation.getCreatedAt(),
-                conversation.getUpdatedAt());
+                conversation.getUpdatedAt(),
+                conversation.getChannel().name(),
+                conversation.getCustomerId());
     }
 
     private ChatMessageResponse toMessageResponse(ConversationMessage message) {

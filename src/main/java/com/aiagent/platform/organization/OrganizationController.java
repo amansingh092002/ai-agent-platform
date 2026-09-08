@@ -3,8 +3,11 @@ package com.aiagent.platform.organization;
 import com.aiagent.platform.auth.AuthenticatedUser;
 import com.aiagent.platform.organization.dto.AddMemberRequest;
 import com.aiagent.platform.organization.dto.CreateOrganizationRequest;
+import com.aiagent.platform.organization.dto.MemberCandidateResponse;
 import com.aiagent.platform.organization.dto.OrganizationMemberResponse;
+import com.aiagent.platform.organization.dto.OrganizationMembershipSelfResponse;
 import com.aiagent.platform.organization.dto.OrganizationResponse;
+import com.aiagent.platform.organization.dto.SystemRoleResponse;
 import com.aiagent.platform.organization.dto.UpdateMemberRoleRequest;
 import com.aiagent.platform.organization.dto.UpdateOrganizationRequest;
 import jakarta.validation.Valid;
@@ -20,6 +23,7 @@ import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -77,6 +81,26 @@ public class OrganizationController {
     public ResponseEntity<List<OrganizationMemberResponse>> listMembers(
             @AuthenticationPrincipal AuthenticatedUser principal, @PathVariable UUID organizationId) {
         return ResponseEntity.ok(organizationService.listMembers(organizationId, principal.getNumericId()));
+    }
+
+    @GetMapping("/{organizationId}/members/me")
+    public ResponseEntity<OrganizationMembershipSelfResponse> getMyMembership(
+            @AuthenticationPrincipal AuthenticatedUser principal, @PathVariable UUID organizationId) {
+        return ResponseEntity.ok(organizationService.getMyMembership(organizationId, principal.getNumericId()));
+    }
+
+    @GetMapping("/{organizationId}/roles")
+    public ResponseEntity<List<SystemRoleResponse>> listAssignableRoles(
+            @AuthenticationPrincipal AuthenticatedUser principal, @PathVariable UUID organizationId) {
+        return ResponseEntity.ok(organizationService.listAssignableRoles(organizationId, principal.getNumericId()));
+    }
+
+    @GetMapping("/{organizationId}/members/lookup")
+    public ResponseEntity<MemberCandidateResponse> findMemberCandidateByEmail(
+            @AuthenticationPrincipal AuthenticatedUser principal,
+            @PathVariable UUID organizationId,
+            @RequestParam String email) {
+        return ResponseEntity.ok(organizationService.findMemberCandidateByEmail(organizationId, principal.getNumericId(), email));
     }
 
     @PostMapping("/{organizationId}/members")

@@ -5,13 +5,16 @@ import './index.css'
 import App from './App'
 import { AuthProvider } from './context/AuthContext'
 import { OrganizationsProvider } from './context/OrganizationsContext'
+import { ToastProvider } from './components/ui/Toast'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <BrowserRouter>
       <AuthProvider>
         <OrganizationsProvider>
-          <App />
+          <ToastProvider>
+            <App />
+          </ToastProvider>
         </OrganizationsProvider>
       </AuthProvider>
     </BrowserRouter>

@@ -8,6 +8,7 @@ import type {
   UpdateAgentRequest,
   UpdateAgentStatusRequest,
 } from '../types/agent'
+import type { ChatRequest, ChatResponse } from '../types/chat'
 
 /** Mirrors AgentController + AgentStatsController exactly (/api/organizations/{organizationId}/agents/**). */
 export const agentsApi = {
@@ -41,5 +42,13 @@ export const agentsApi = {
   embedConfig: (organizationId: string, agentId: string) =>
     apiClient
       .get<EmbedConfigResponse>(`/api/organizations/${organizationId}/agents/${agentId}/embed-config`)
+      .then((r) => r.data),
+
+  /** Authenticated, organization-scoped equivalent of the public widget chat -- see
+   * AgentTestChatController's Javadoc. Used by the AI Employee Builder's "Test" step; reuses the
+   * same runtime every real conversation goes through, never a simulated/fake response. */
+  testChat: (organizationId: string, agentId: string, request: ChatRequest) =>
+    apiClient
+      .post<ChatResponse>(`/api/organizations/${organizationId}/agents/${agentId}/test-chat`, request)
       .then((r) => r.data),
 }

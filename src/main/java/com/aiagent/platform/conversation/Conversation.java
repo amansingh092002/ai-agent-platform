@@ -62,6 +62,10 @@ public class Conversation extends BaseAuditableEntity {
     @Column(name = "channel", nullable = false, length = 30)
     private ConversationChannel channel = ConversationChannel.WEB;
 
+    /** Phase Q1: the Customer 360 anchor this conversation belongs to -- nullable because every conversation created before this phase has none, and because an anonymous WEB visitor may never resolve to one at all. Resolved from the channel's own trusted identity (a WhatsApp phone, an Instagram IGSID) at conversation-creation time where possible -- never guessed from name/phone text in message content. */
+    @Column(name = "customer_id")
+    private UUID customerId;
+
     public UUID getId() {
         return id;
     }
@@ -100,6 +104,14 @@ public class Conversation extends BaseAuditableEntity {
 
     public ConversationChannel getChannel() {
         return channel;
+    }
+
+    public UUID getCustomerId() {
+        return customerId;
+    }
+
+    public void setCustomerId(UUID customerId) {
+        this.customerId = customerId;
     }
 
     public void setChannel(ConversationChannel channel) {

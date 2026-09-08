@@ -127,6 +127,28 @@ public class CustomerIdentityService {
         return identityRepository.findByOrganizationIdAndChannelAndExternalIdentity(organizationId, channel, externalIdentity);
     }
 
+    /** Phase Q1: {@code SmartChannelSelector}'s response-history scoring input -- called by {@link com.aiagent.platform.journey.JourneyExecutionRunner} immediately after a {@code SEND_MESSAGE} step actually dispatches successfully. A no-op if the identity no longer exists. */
+    public void recordMessageSent(UUID organizationId, ConversationChannel channel, String externalIdentity) {
+        transactionTemplate.executeWithoutResult(status -> identityRepository
+                .findByOrganizationIdAndChannelAndExternalIdentity(organizationId, channel, externalIdentity)
+                .ifPresent(identity -> {
+                    identity.setMessagesSent(identity.getMessagesSent() + 1);
+                    identity.setLastMessageSentAt(java.time.LocalDateTime.now());
+                    identityRepository.save(identity);
+                }));
+    }
+
+    /** The counterpart to {@link #recordMessageSent} -- called for EVERY inbound reply on this identity's channel, whether or not a journey happens to be running for this customer right now, so response-rate history stays accurate regardless of journey activity. */
+    public void recordReplyReceived(UUID organizationId, ConversationChannel channel, String externalIdentity) {
+        transactionTemplate.executeWithoutResult(status -> identityRepository
+                .findByOrganizationIdAndChannelAndExternalIdentity(organizationId, channel, externalIdentity)
+                .ifPresent(identity -> {
+                    identity.setRepliesReceived(identity.getRepliesReceived() + 1);
+                    identity.setLastReplyAt(java.time.LocalDateTime.now());
+                    identityRepository.save(identity);
+                }));
+    }
+
     public List<CustomerChannelIdentity> listIdentities(UUID organizationId, UUID customerId) {
         return identityRepository.findByOrganizationIdAndCustomerId(organizationId, customerId);
     }

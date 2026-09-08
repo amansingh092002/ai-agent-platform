@@ -1,5 +1,9 @@
 package com.aiagent.platform.evaluation;
 
+import com.aiagent.platform.journey.JourneyActionAttempt;
+import com.aiagent.platform.journey.JourneyConditionEvaluation;
+import com.aiagent.platform.journey.JourneyExecution;
+import com.aiagent.platform.journey.JourneyStepSnapshot;
 import com.aiagent.platform.trace.AgentTrace;
 import com.aiagent.platform.trace.AgentTraceStep;
 import com.aiagent.platform.trace.TraceStepType;
@@ -79,6 +83,66 @@ public class EvaluationScorer {
                     .collect(Collectors.toSet());
             if (!observedTiers.contains(evalCase.getExpectedModelTier().name())) {
                 failures.add("Expected model tier " + evalCase.getExpectedModelTier() + ", but observed " + observedTiers + ".");
+            }
+        }
+
+        EvaluationResultStatus status = failures.isEmpty() ? EvaluationResultStatus.PASS : EvaluationResultStatus.FAIL;
+        BigDecimal score = failures.isEmpty() ? BigDecimal.valueOf(100) : BigDecimal.valueOf(Math.max(0, 100 - failures.size() * 25));
+        return new ScoreOutcome(status, score, failures);
+    }
+
+    /**
+     * Phase Q1.1: deterministic, non-LLM scoring for one {@code JOURNEY} {@link EvaluationCase} --
+     * mirrors {@link #score}'s "collect every failure, never short-circuit" convention exactly.
+     * {@code execution}/{@code attempts}/{@code conditionEvaluations} are read directly off the
+     * REAL rows {@code JourneyExecutionRunner} itself wrote during the case's dry-run execution --
+     * never a second, independently-computed judgment of what "should" have happened.
+     *
+     * @param execution {@code null} only when no {@code JourneyExecution} was ever created (e.g. the case's {@code journeyId} does not resolve)
+     * @param steps the executed journey's frozen step snapshot (from {@code execution.getStepsSnapshot()}), used only to resolve {@link EvaluationCase#getExpectedNextStepOrder()} against a condition evaluation's {@code nextStepId}
+     */
+    public ScoreOutcome scoreJourney(
+            EvaluationCase evalCase, JourneyExecution execution, List<JourneyActionAttempt> attempts,
+            List<JourneyConditionEvaluation> conditionEvaluations, List<JourneyStepSnapshot> steps) {
+        List<String> failures = new ArrayList<>();
+
+        boolean started = execution != null;
+        if (evalCase.getExpectedJourneyStarted() != null && !evalCase.getExpectedJourneyStarted().equals(started)) {
+            failures.add("Expected journey started=" + evalCase.getExpectedJourneyStarted() + ", but was " + started + ".");
+        }
+
+        if (execution != null) {
+            if (evalCase.getExpectedJourneyStatus() != null && evalCase.getExpectedJourneyStatus() != execution.getStatus()) {
+                failures.add("Expected journey status " + evalCase.getExpectedJourneyStatus() + ", but was " + execution.getStatus() + ".");
+            }
+            if (evalCase.getExpectedStage() != null && evalCase.getExpectedStage() != execution.getStage()) {
+                failures.add("Expected journey stage " + evalCase.getExpectedStage() + ", but was " + execution.getStage() + ".");
+            }
+            if (evalCase.getExpectedStepOrder() != null && !evalCase.getExpectedStepOrder().equals(execution.getCurrentStepOrder())) {
+                failures.add("Expected current step order " + evalCase.getExpectedStepOrder() + ", but was " + execution.getCurrentStepOrder() + ".");
+            }
+            if (evalCase.getExpectedJourneyOutcome() != null && !evalCase.getExpectedJourneyOutcome().equals(execution.getEndedReason())) {
+                failures.add("Expected journey outcome \"" + evalCase.getExpectedJourneyOutcome() + "\", but was \"" + execution.getEndedReason() + "\".");
+            }
+        }
+
+        if (evalCase.getExpectedSelectedChannel() != null
+                && attempts.stream().noneMatch(a -> a.getSelectedChannel() == evalCase.getExpectedSelectedChannel())) {
+            failures.add("Expected channel " + evalCase.getExpectedSelectedChannel() + " to have been selected, but it was not.");
+        }
+        if (evalCase.getExpectedSkippedReason() != null
+                && attempts.stream().noneMatch(a -> a.getDecision() == evalCase.getExpectedSkippedReason())) {
+            failures.add("Expected a skipped attempt with decision " + evalCase.getExpectedSkippedReason() + ", but none was recorded.");
+        }
+        if (evalCase.getExpectedConditionResult() != null
+                && conditionEvaluations.stream().noneMatch(c -> c.isResult() == evalCase.getExpectedConditionResult())) {
+            failures.add("Expected a condition evaluation with result=" + evalCase.getExpectedConditionResult() + ", but none was recorded.");
+        }
+        if (evalCase.getExpectedNextStepOrder() != null) {
+            boolean matched = conditionEvaluations.stream().anyMatch(c -> c.getNextStepId() != null
+                    && steps.stream().anyMatch(s -> s.id().equals(c.getNextStepId()) && s.stepOrder() == evalCase.getExpectedNextStepOrder()));
+            if (!matched) {
+                failures.add("Expected a condition branch to jump to step order " + evalCase.getExpectedNextStepOrder() + ", but none did.");
             }
         }
 

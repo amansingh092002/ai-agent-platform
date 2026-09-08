@@ -1,5 +1,8 @@
 package com.aiagent.platform.auth;
 
+import com.aiagent.platform.admin.ClientOnboardingService;
+import com.aiagent.platform.admin.dto.AcceptInvitationRequest;
+import com.aiagent.platform.auth.dto.AuthMeResponse;
 import com.aiagent.platform.auth.dto.AuthTokenResponse;
 import com.aiagent.platform.auth.dto.ForgotPasswordRequest;
 import com.aiagent.platform.auth.dto.LoginRequest;
@@ -12,6 +15,8 @@ import com.aiagent.platform.auth.dto.ResetPasswordRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -22,9 +27,25 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthController {
 
     private final AuthService authService;
+    private final ClientOnboardingService clientOnboardingService;
 
-    public AuthController(AuthService authService) {
+    public AuthController(AuthService authService, ClientOnboardingService clientOnboardingService) {
         this.authService = authService;
+        this.clientOnboardingService = clientOnboardingService;
+    }
+
+    /** Phase R1.1: what the frontend needs, globally, to route to Admin UI vs. Client UI. */
+    @GetMapping("/me")
+    public ResponseEntity<AuthMeResponse> me(@AuthenticationPrincipal AuthenticatedUser principal) {
+        return ResponseEntity.ok(new AuthMeResponse(
+                principal.getNumericId(), principal.getUsername(), principal.getUser().getEmail(), principal.getPlatformRole()));
+    }
+
+    /** Public: the invitation token itself is the authorization (see SecurityConfig). Always activates a CLIENT account. */
+    @PostMapping("/invitations/accept")
+    public ResponseEntity<MessageResponse> acceptInvitation(@Valid @RequestBody AcceptInvitationRequest request) {
+        clientOnboardingService.acceptInvitation(request.token(), request.password());
+        return ResponseEntity.ok(new MessageResponse("Account activated. You can now log in."));
     }
 
     @PostMapping("/register")

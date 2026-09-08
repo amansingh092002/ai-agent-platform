@@ -86,6 +86,10 @@ public class JourneyActionAttempt {
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
+    /** Phase Q1: the human-readable explanation behind a {@code SmartChannelSelector} pick (e.g. "Instagram scored highest: source channel + 2 prior replies") -- deliberately separate from {@link #reasonCode}, which is a short entitlement decision code, so neither meaning is overloaded. {@code null} for {@link ChannelSelectionMode#FIXED} steps. */
+    @Column(name = "selection_reason", length = 500)
+    private String selectionReason;
+
     public UUID getId() {
         return id;
     }
@@ -172,5 +176,13 @@ public class JourneyActionAttempt {
 
     public LocalDateTime getCreatedAt() {
         return createdAt;
+    }
+
+    public String getSelectionReason() {
+        return selectionReason;
+    }
+
+    public void setSelectionReason(String selectionReason) {
+        this.selectionReason = selectionReason;
     }
 }

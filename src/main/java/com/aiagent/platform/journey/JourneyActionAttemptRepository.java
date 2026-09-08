@@ -16,6 +16,9 @@ public interface JourneyActionAttemptRepository extends JpaRepository<JourneyAct
     /** Used to fill in the real decision/outcome after {@link #insertIfAbsent} has claimed the placeholder row -- see {@link JourneyExecutionRunner}. */
     java.util.Optional<JourneyActionAttempt> findByExecutionIdAndStepIdAndAttemptNumber(UUID executionId, UUID stepId, int attemptNumber);
 
+    /** Phase Q1: {@code ConditionContextBuilder}'s {@code LAST_INTERACTION_CHANNEL}/{@code LAST_INTERACTION_AT}/{@code LAST_INTERACTION_DIRECTION} fields. */
+    java.util.Optional<JourneyActionAttempt> findTopByExecutionIdOrderByCreatedAtDesc(UUID executionId);
+
     /**
      * The idempotency guard from section 30, applied as a genuine Postgres {@code INSERT ... ON
      * CONFLICT DO NOTHING} -- never a Java-level "check then insert" -- mirroring {@code

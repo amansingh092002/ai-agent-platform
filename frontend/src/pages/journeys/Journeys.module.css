@@ -8,7 +8,15 @@
   text-align: left;
   padding: var(--space-2) var(--space-3);
   border-bottom: 1px solid var(--color-border);
-  font-size: 0.85rem;
+  font-size: var(--font-size-sm);
+}
+
+.table th {
+  font-size: var(--font-size-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-muted);
 }
 
 .secondaryLink {
@@ -48,11 +56,7 @@
 }
 
 .error {
-  font-size: 0.85rem;
-  color: var(--color-danger);
-  background: var(--color-danger-soft);
-  border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-3);
+  composes: error from '../../styles/shared.module.css';
   margin-bottom: var(--space-3);
 }
 
@@ -97,4 +101,83 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+}
+
+/* Journey list -- each card summarizes the Trigger -> Steps -> Outcome flow at a glance instead
+   of a plain data-record row. */
+.journeyGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: var(--space-4);
+}
+
+.journeyCard {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-5);
+  box-shadow: var(--shadow-xs);
+  opacity: 1;
+  transition: opacity var(--transition-base) var(--ease-standard);
+}
+
+.journeyCard[data-enabled='false'] {
+  opacity: 0.65;
+}
+
+.journeyCardTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.journeyName {
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text);
+  text-decoration: none;
+}
+
+.journeyName:hover {
+  color: var(--color-primary);
+}
+
+.journeySwitchLabel {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+  font-weight: var(--font-weight-medium);
+}
+
+.journeyFlow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.journeyFlowStep {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  text-transform: capitalize;
+  padding: 4px var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  color: var(--color-text-secondary);
+}
+
+.journeyFlowStep[data-kind='trigger'] {
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+
+.journeyFlowStep[data-kind='outcome'] {
+  background: var(--color-success-soft);
+  color: var(--color-success);
+}
+
+.journeyFlowArrow {
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-sm);
 }

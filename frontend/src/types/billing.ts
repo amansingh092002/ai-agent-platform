@@ -20,6 +20,10 @@ export interface BillingResponse {
   emailEnabled: boolean
   memoryEnabled: boolean
   widgetEnabled: boolean
+  whatsappEnabled: boolean
+  instagramEnabled: boolean
+  voiceEnabled: boolean
+  journeyAutomationEnabled: boolean
 }
 
 export interface BillingUsageResponse {

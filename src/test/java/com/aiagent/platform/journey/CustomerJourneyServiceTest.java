@@ -106,9 +106,9 @@ class CustomerJourneyServiceTest {
         return new CreateJourneyRequest(
                 "New Lead Follow-up", "d", JourneyTriggerType.LEAD_CREATED, agentId, 43_200,
                 List.of(
-                        new JourneyStepInput(JourneyStepType.SEND_MESSAGE, null, null, null, "Follow up", null),
-                        new JourneyStepInput(JourneyStepType.WAIT, null, null, 1440, null, null),
-                        new JourneyStepInput(JourneyStepType.END, null, null, null, null, null)));
+                        new JourneyStepInput(JourneyStepType.SEND_MESSAGE, null, null, null, "Follow up", null, null, null, null, null, null, null, null),
+                        new JourneyStepInput(JourneyStepType.WAIT, null, null, 1440, null, null, null, null, null, null, null, null, null),
+                        new JourneyStepInput(JourneyStepType.END, null, null, null, null, null, null, null, null, null, null, null, null)));
     }
 
     @Test
@@ -154,7 +154,7 @@ class CustomerJourneyServiceTest {
         Long ownerId = addMember(orgId, "OWNER");
         CreateJourneyRequest invalid = new CreateJourneyRequest(
                 "Bad Journey", null, JourneyTriggerType.LEAD_CREATED, agentId, null,
-                List.of(new JourneyStepInput(JourneyStepType.SEND_MESSAGE, null, null, null, "Hi", null)));
+                List.of(new JourneyStepInput(JourneyStepType.SEND_MESSAGE, null, null, null, "Hi", null, null, null, null, null, null, null, null)));
 
         assertThatThrownBy(() -> journeyService.create(orgId, ownerId, invalid)).isInstanceOf(InvalidJourneyDefinitionException.class);
     }
@@ -168,8 +168,8 @@ class CustomerJourneyServiceTest {
         CreateJourneyRequest invalid = new CreateJourneyRequest(
                 "Bad Wait Journey", null, JourneyTriggerType.LEAD_CREATED, agentId, null,
                 List.of(
-                        new JourneyStepInput(JourneyStepType.WAIT, null, null, null, null, null),
-                        new JourneyStepInput(JourneyStepType.END, null, null, null, null, null)));
+                        new JourneyStepInput(JourneyStepType.WAIT, null, null, null, null, null, null, null, null, null, null, null, null),
+                        new JourneyStepInput(JourneyStepType.END, null, null, null, null, null, null, null, null, null, null, null, null)));
 
         assertThatThrownBy(() -> journeyService.create(orgId, ownerId, invalid)).isInstanceOf(InvalidJourneyDefinitionException.class);
     }
@@ -196,7 +196,7 @@ class CustomerJourneyServiceTest {
 
         UpdateJourneyRequest update = new UpdateJourneyRequest(
                 "Updated Name", "updated", 20_000, true,
-                List.of(new JourneyStepInput(JourneyStepType.END, null, null, null, null, null)));
+                List.of(new JourneyStepInput(JourneyStepType.END, null, null, null, null, null, null, null, null, null, null, null, null)));
         JourneyResponse updated = journeyService.update(orgId, ownerId, created.id(), update);
 
         assertThat(updated.name()).isEqualTo("Updated Name");

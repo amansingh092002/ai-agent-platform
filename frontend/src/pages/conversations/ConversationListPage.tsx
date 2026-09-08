@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useCurrentOrganization } from '../../hooks/useCurrentOrganization'
 import { useAsync } from '../../hooks/useAsync'
+import { useUiMode } from '../../context/UiModeContext'
 import { conversationsApi } from '../../api/conversations'
 import { agentsApi } from '../../api/agents'
 import { PageHeader } from '../../components/ui/PageHeader'
@@ -16,7 +17,12 @@ import styles from './ConversationListPage.module.css'
 
 export function ConversationListPage() {
   const { organizationId } = useCurrentOrganization()
+  const { mode } = useUiMode()
   const { data: agents } = useAsync(() => agentsApi.list(organizationId!), [organizationId])
+  const agentNameById = useMemo(
+    () => Object.fromEntries((agents ?? []).map((agent) => [agent.id, agent.name])),
+    [agents],
+  )
 
   const [agentId, setAgentId] = useState('')
   const [status, setStatus] = useState<ConversationStatus | ''>('')
@@ -46,7 +52,14 @@ export function ConversationListPage() {
 
   return (
     <div>
-      <PageHeader title="Conversations" description="Read-only history of every conversation your agents have had." />
+      <PageHeader
+        title="Conversations"
+        description={
+          mode === 'client'
+            ? 'Every conversation your AI Employees have had with customers.'
+            : "Read-only history of every conversation your agents have had."
+        }
+      />
 
       <Card className={styles.filters}>
         <div className={styles.filterRow}>
@@ -74,10 +87,23 @@ export function ConversationListPage() {
         {(result) => (
           <Card>
             {result.content.length === 0 ? (
-              <EmptyState title="No conversations yet" description="Conversations will appear here once your agents start talking with visitors." />
+              <EmptyState
+                title="No conversations yet"
+                description={
+                  mode === 'client'
+                    ? 'Conversations will appear here once customers start chatting with your AI Employees.'
+                    : 'Conversations will appear here once your agents start talking with visitors.'
+                }
+              />
             ) : (
               <>
-                <ConversationsTable organizationId={organizationId!} conversations={result.content} showAgentColumn />
+                <ConversationsTable
+                  organizationId={organizationId!}
+                  conversations={result.content}
+                  showAgentColumn
+                  mode={mode}
+                  agentNameById={agentNameById}
+                />
                 <Pagination page={result.page} totalPages={result.totalPages} onPageChange={setPage} />
               </>
             )}

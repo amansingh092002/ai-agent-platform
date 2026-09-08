@@ -11,7 +11,19 @@ import { Card } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
 import { Input, Select, Textarea } from '../../components/ui/Input'
 import { toFriendlyError } from '../../utils/errors'
-import type { ConversationChannel, JourneyStepInput, JourneyStepType, JourneyTriggerType, CustomerJourneyStage } from '../../types/journey'
+import {
+  emptyStepInput,
+  CONDITION_OPERATORS_WITHOUT_VALUE,
+  type ActionHint,
+  type ChannelSelectionMode,
+  type ConditionField,
+  type ConditionOperator,
+  type ConversationChannel,
+  type JourneyStepInput,
+  type JourneyStepType,
+  type JourneyTriggerType,
+  type CustomerJourneyStage,
+} from '../../types/journey'
 import styles from './Journeys.module.css'
 
 const TRIGGER_TYPES: JourneyTriggerType[] = [
@@ -28,15 +40,57 @@ const STAGES: CustomerJourneyStage[] = [
   'APPOINTMENT_BOOKED', 'APPOINTMENT_COMPLETED', 'CONVERTED', 'LOST', 'OPTED_OUT',
 ]
 const SEND_MESSAGE_CHANNELS: ConversationChannel[] = ['WHATSAPP', 'INSTAGRAM']
+const ACTION_HINTS: ActionHint[] = ['GENERIC', 'URGENT', 'VISUAL', 'REMINDER']
+
+/** Business-friendly labels -- the condition builder never shows a raw enum name or a JSON/JSONPath expression (section 43's explicit requirement). */
+const CONDITION_FIELD_LABELS: Record<ConditionField, string> = {
+  CUSTOMER_CHANNEL: "Customer's channel",
+  CUSTOMER_OPTED_OUT: 'Customer has opted out',
+  CUSTOMER_HAS_WHATSAPP: 'Customer has WhatsApp',
+  CUSTOMER_HAS_PHONE: 'Customer has a phone number (Voice)',
+  CUSTOMER_HAS_INSTAGRAM: 'Customer has Instagram',
+  LEAD_STATUS: 'Lead status',
+  LEAD_SOURCE_CHANNEL: 'Lead source channel',
+  JOURNEY_STAGE: 'Journey stage',
+  JOURNEY_ATTEMPT_COUNT: 'Number of attempts so far',
+  APPOINTMENT_STATUS: "Customer's most recent appointment status",
+  APPOINTMENT_SCHEDULED_AT: "Customer's most recent appointment time",
+  LAST_INTERACTION_CHANNEL: 'Channel of the last interaction',
+  LAST_INTERACTION_DIRECTION: 'Direction of the last interaction',
+  LAST_INTERACTION_AT: 'Time of the last interaction',
+  CUSTOMER_LAST_RESPONSE_AT: "Time of customer's last reply",
+  CURRENT_TIME_BUSINESS_HOURS: 'Right now is within business hours',
+  CHANNEL_AVAILABLE: 'A specific channel is available right now',
+  CUSTOMER_REPLIED: 'Customer has replied',
+}
+
+const CONDITION_OPERATOR_LABELS: Record<ConditionOperator, string> = {
+  EQUALS: 'is',
+  NOT_EQUALS: 'is not',
+  GREATER_THAN: 'is greater than',
+  LESS_THAN: 'is less than',
+  GREATER_THAN_OR_EQUAL: 'is at least',
+  LESS_THAN_OR_EQUAL: 'is at most',
+  IS_TRUE: 'is true',
+  IS_FALSE: 'is false',
+  IS_PRESENT: 'is known',
+  IS_NOT_PRESENT: 'is not known',
+  IN: 'is one of (comma-separated)',
+  NOT_IN: 'is not one of (comma-separated)',
+}
 
 function emptyStep(): JourneyStepInput {
-  return { stepType: 'SEND_MESSAGE', preferredChannel: null, fallbackChannels: null, waitMinutes: null, purpose: '', targetStage: null }
+  return emptyStepInput('SEND_MESSAGE')
 }
 
 /**
  * Section 43/45's Journey Builder -- a simple, ordered step list (add/remove/reorder), never a
  * drag-and-drop canvas. Section 45's frontend validation warnings are advisory only; the backend
  * ({@code CustomerJourneyService}) remains authoritative (never trust client-side validation alone).
+ *
+ * <p>Phase Q1: the CONDITION step's IF/THEN/ELSE builder and the SEND_MESSAGE step's Fixed/Smart
+ * channel-selection toggle are both plain dropdowns/radios over the closed backend whitelists --
+ * never raw JSON, JSONPath, or a free-form expression (section 43's explicit requirement).
  */
 export function JourneyFormPage() {
   const { organizationId } = useCurrentOrganization()
@@ -56,7 +110,7 @@ export function JourneyFormPage() {
   const [description, setDescription] = useState('')
   const [triggerType, setTriggerType] = useState<JourneyTriggerType>('LEAD_CREATED')
   const [defaultAgentId, setDefaultAgentId] = useState('')
-  const [steps, setSteps] = useState<JourneyStepInput[]>([emptyStep(), { stepType: 'END', preferredChannel: null, fallbackChannels: null, waitMinutes: null, purpose: null, targetStage: null }])
+  const [steps, setSteps] = useState<JourneyStepInput[]>([emptyStep(), emptyStepInput('END')])
   const [error, setError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false)
 
@@ -66,7 +120,9 @@ export function JourneyFormPage() {
       setDescription(existing.description ?? '')
       setTriggerType(existing.triggerType)
       setDefaultAgentId(existing.defaultAgentId)
-      setSteps(existing.steps.map(({ id: _id, stepOrder: _stepOrder, ...rest }) => rest))
+      setSteps(
+        existing.steps.map(({ id: _id, stepOrder: _stepOrder, onTrueStepId: _onTrueStepId, onFalseStepId: _onFalseStepId, ...rest }) => rest),
+      )
     }
   }, [existing])
 
@@ -96,6 +152,17 @@ export function JourneyFormPage() {
     if (channel === 'WHATSAPP' && whatsappStatus?.status !== 'CONNECTED') return 'WhatsApp is not connected for this organization yet.'
     if (channel === 'INSTAGRAM' && instagramStatus?.status !== 'CONNECTED') return 'Instagram is not connected for this organization yet.'
     return null
+  }
+
+  function toggleAllowedChannel(index: number, channel: ConversationChannel, checked: boolean) {
+    setSteps((prev) =>
+      prev.map((step, i) => {
+        if (i !== index) return step
+        const current = step.fallbackChannels ?? []
+        const next = checked ? [...current, channel] : current.filter((c) => c !== channel)
+        return { ...step, fallbackChannels: next }
+      }),
+    )
   }
 
   async function handleSave() {
@@ -197,21 +264,70 @@ export function JourneyFormPage() {
 
             {step.stepType === 'SEND_MESSAGE' && (
               <>
-                <label>
-                  Preferred channel (blank = source channel)
-                  <Select
-                    value={step.preferredChannel ?? ''}
-                    onChange={(e) => updateStep(index, { preferredChannel: (e.target.value || null) as ConversationChannel | null })}
-                  >
-                    <option value="">Source channel</option>
+                <fieldset className={styles.fullWidth} style={{ border: 'none', padding: 0, margin: 0 }}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', marginRight: '16px' }}>
+                    <input
+                      type="radio"
+                      name={`channel-mode-${index}`}
+                      checked={(step.channelSelectionMode ?? 'FIXED') === 'FIXED'}
+                      onChange={() => updateStep(index, { channelSelectionMode: 'FIXED' })}
+                    />
+                    Fixed channel
+                  </label>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                    <input
+                      type="radio"
+                      name={`channel-mode-${index}`}
+                      checked={step.channelSelectionMode === 'SMART'}
+                      onChange={() => updateStep(index, { channelSelectionMode: 'SMART' as ChannelSelectionMode })}
+                    />
+                    Smart (best channel automatically)
+                  </label>
+                </fieldset>
+
+                {(step.channelSelectionMode ?? 'FIXED') === 'FIXED' ? (
+                  <>
+                    <label>
+                      Preferred channel (blank = source channel)
+                      <Select
+                        value={step.preferredChannel ?? ''}
+                        onChange={(e) => updateStep(index, { preferredChannel: (e.target.value || null) as ConversationChannel | null })}
+                      >
+                        <option value="">Source channel</option>
+                        {SEND_MESSAGE_CHANNELS.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                      </Select>
+                    </label>
+                    {channelWarning(step.preferredChannel) && <p className={styles.warning}>{channelWarning(step.preferredChannel)}</p>}
+                  </>
+                ) : (
+                  <div className={styles.fullWidth}>
+                    <p style={{ margin: '4px 0' }}>Allowed channels (blank = consider both):</p>
                     {SEND_MESSAGE_CHANNELS.map((c) => (
-                      <option key={c} value={c}>
+                      <label key={c} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', marginRight: '16px' }}>
+                        <input
+                          type="checkbox"
+                          checked={(step.fallbackChannels ?? []).includes(c)}
+                          onChange={(e) => toggleAllowedChannel(index, c, e.target.checked)}
+                        />
                         {c}
-                      </option>
+                      </label>
                     ))}
-                  </Select>
-                </label>
-                {channelWarning(step.preferredChannel) && <p className={styles.warning}>{channelWarning(step.preferredChannel)}</p>}
+                    <label style={{ display: 'block', marginTop: '8px' }}>
+                      Type of message (helps pick the best channel)
+                      <Select value={step.actionHint ?? 'GENERIC'} onChange={(e) => updateStep(index, { actionHint: e.target.value as ActionHint })}>
+                        {ACTION_HINTS.map((h) => (
+                          <option key={h} value={h}>
+                            {h.charAt(0) + h.slice(1).toLowerCase()}
+                          </option>
+                        ))}
+                      </Select>
+                    </label>
+                  </div>
+                )}
                 <label>
                   Purpose (what the agent should follow up about)
                   <Input value={step.purpose ?? ''} onChange={(e) => updateStep(index, { purpose: e.target.value })} placeholder="Follow up on their interest in pricing" />
@@ -250,6 +366,94 @@ export function JourneyFormPage() {
                   ))}
                 </Select>
               </label>
+            )}
+
+            {step.stepType === 'CONDITION' && (
+              <div className={styles.fullWidth}>
+                <p style={{ margin: '4px 0' }}>
+                  IF{' '}
+                  <Select
+                    value={step.conditionField ?? ''}
+                    onChange={(e) =>
+                      updateStep(index, {
+                        conditionField: (e.target.value || null) as ConditionField | null,
+                        conditionOperator: null,
+                        conditionValue: null,
+                      })
+                    }
+                    style={{ display: 'inline-block', width: 'auto' }}
+                  >
+                    <option value="">Always advance to the next step (no condition)</option>
+                    {(Object.keys(CONDITION_FIELD_LABELS) as ConditionField[]).map((f) => (
+                      <option key={f} value={f}>
+                        {CONDITION_FIELD_LABELS[f]}
+                      </option>
+                    ))}
+                  </Select>
+                </p>
+
+                {step.conditionField && (
+                  <>
+                    <p style={{ margin: '4px 0' }}>
+                      <Select
+                        value={step.conditionOperator ?? ''}
+                        onChange={(e) => updateStep(index, { conditionOperator: (e.target.value || null) as ConditionOperator | null })}
+                        style={{ display: 'inline-block', width: 'auto' }}
+                      >
+                        <option value="">Select a comparison</option>
+                        {(Object.keys(CONDITION_OPERATOR_LABELS) as ConditionOperator[]).map((op) => (
+                          <option key={op} value={op}>
+                            {CONDITION_OPERATOR_LABELS[op]}
+                          </option>
+                        ))}
+                      </Select>
+                      {step.conditionOperator && !CONDITION_OPERATORS_WITHOUT_VALUE.includes(step.conditionOperator) && (
+                        <Input
+                          value={step.conditionValue ?? ''}
+                          onChange={(e) => updateStep(index, { conditionValue: e.target.value })}
+                          placeholder={step.conditionField === 'CHANNEL_AVAILABLE' ? 'WHATSAPP' : 'value'}
+                          style={{ display: 'inline-block', width: 'auto', marginLeft: '8px' }}
+                        />
+                      )}
+                    </p>
+
+                    <p style={{ margin: '4px 0' }}>
+                      THEN (if true) go to{' '}
+                      <Select
+                        value={step.onTrueStepIndex ?? ''}
+                        onChange={(e) => updateStep(index, { onTrueStepIndex: e.target.value === '' ? null : Number(e.target.value) })}
+                        style={{ display: 'inline-block', width: 'auto' }}
+                      >
+                        <option value="">Select a step</option>
+                        {steps.map((_, i) =>
+                          i === index ? null : (
+                            <option key={i} value={i}>
+                              Step {i + 1}
+                            </option>
+                          ),
+                        )}
+                      </Select>
+                    </p>
+                    <p style={{ margin: '4px 0' }}>
+                      ELSE (if false) go to{' '}
+                      <Select
+                        value={step.onFalseStepIndex ?? ''}
+                        onChange={(e) => updateStep(index, { onFalseStepIndex: e.target.value === '' ? null : Number(e.target.value) })}
+                        style={{ display: 'inline-block', width: 'auto' }}
+                      >
+                        <option value="">Select a step</option>
+                        {steps.map((_, i) =>
+                          i === index ? null : (
+                            <option key={i} value={i}>
+                              Step {i + 1}
+                            </option>
+                          ),
+                        )}
+                      </Select>
+                    </p>
+                  </>
+                )}
+              </div>
             )}
           </div>
         ))}

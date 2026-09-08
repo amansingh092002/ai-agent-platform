@@ -1,0 +1,95 @@
+.scenarios {
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+}
+
+.scenariosLabel {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--color-text-muted);
+  margin-bottom: var(--space-2);
+}
+
+.scenarioButtons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.scenarioButton {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-full);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+  transition: border-color var(--transition-fast) var(--ease-standard), color var(--transition-fast) var(--ease-standard);
+}
+
+.scenarioButton:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.chat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.messageRow {
+  display: flex;
+}
+
+.messageRow[data-role='USER'] {
+  justify-content: flex-end;
+}
+
+.messageRow[data-role='ASSISTANT'] {
+  justify-content: flex-start;
+}
+
+.messageRow[data-role='SYSTEM'] {
+  justify-content: center;
+}
+
+.bubble {
+  max-width: 80%;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-lg);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-relaxed);
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--color-bg);
+  box-shadow: var(--shadow-xs);
+}
+
+.messageRow[data-role='USER'] .bubble {
+  background: var(--brand-gradient);
+  color: #fff;
+}
+
+.messageRow[data-role='SYSTEM'] .bubble {
+  background: transparent;
+  border: 1px dashed var(--color-border-strong);
+  color: var(--color-text-muted);
+  box-shadow: none;
+  max-width: 90%;
+  text-align: center;
+}
+
+.composer {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.composer > :first-child {
+  flex: 1;
+}

@@ -3,6 +3,7 @@ package com.aiagent.platform.journey;
 import com.aiagent.platform.auth.AuthenticatedUser;
 import com.aiagent.platform.journey.dto.CreateJourneyRequest;
 import com.aiagent.platform.journey.dto.JourneyActionAttemptResponse;
+import com.aiagent.platform.journey.dto.JourneyConditionEvaluationResponse;
 import com.aiagent.platform.journey.dto.JourneyExecutionResponse;
 import com.aiagent.platform.journey.dto.JourneyResponse;
 import com.aiagent.platform.journey.dto.UpdateJourneyRequest;
@@ -82,6 +83,12 @@ public class CustomerJourneyController {
     public ResponseEntity<List<JourneyActionAttemptResponse>> listActionAttempts(
             @AuthenticationPrincipal AuthenticatedUser principal, @PathVariable UUID organizationId, @PathVariable UUID executionId) {
         return ResponseEntity.ok(journeyService.listActionAttempts(organizationId, principal.getNumericId(), executionId));
+    }
+
+    @GetMapping("/executions/{executionId}/condition-evaluations")
+    public ResponseEntity<List<JourneyConditionEvaluationResponse>> listConditionEvaluations(
+            @AuthenticationPrincipal AuthenticatedUser principal, @PathVariable UUID organizationId, @PathVariable UUID executionId) {
+        return ResponseEntity.ok(journeyService.listConditionEvaluations(organizationId, principal.getNumericId(), executionId));
     }
 
     @DeleteMapping("/executions/{executionId}")

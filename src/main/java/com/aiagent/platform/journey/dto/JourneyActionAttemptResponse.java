@@ -17,11 +17,13 @@ public record JourneyActionAttemptResponse(
         String reasonCode,
         boolean fallbackAttempted,
         JourneyActionOutcome outcome,
+        String selectionReason,
         LocalDateTime createdAt) {
 
     public static JourneyActionAttemptResponse from(JourneyActionAttempt attempt) {
         return new JourneyActionAttemptResponse(
                 attempt.getId(), attempt.getStepId(), attempt.getAttemptNumber(), attempt.getRequestedChannel(), attempt.getSelectedChannel(),
-                attempt.getDecision(), attempt.getReasonCode(), attempt.isFallbackAttempted(), attempt.getOutcome(), attempt.getCreatedAt());
+                attempt.getDecision(), attempt.getReasonCode(), attempt.isFallbackAttempted(), attempt.getOutcome(), attempt.getSelectionReason(),
+                attempt.getCreatedAt());
     }
 }

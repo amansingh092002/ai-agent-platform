@@ -3,17 +3,29 @@ import { Link, useParams } from 'react-router-dom'
 import { useCurrentOrganization } from '../../hooks/useCurrentOrganization'
 import { useAsync } from '../../hooks/useAsync'
 import { evaluationsApi } from '../../api/evaluations'
+import { journeysApi } from '../../api/journeys'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { Card } from '../../components/ui/Card'
 import { AsyncBoundary } from '../../components/ui/AsyncBoundary'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
-import { Input, Textarea } from '../../components/ui/Input'
+import { Input, Select, Textarea } from '../../components/ui/Input'
 import { formatDateTime } from '../../utils/formatters'
 import { toFriendlyError } from '../../utils/errors'
-import type { EvaluationResultResponse, EvaluationRunResponse } from '../../types/evaluation'
+import type { EvaluationCaseType, EvaluationResultResponse, EvaluationRunResponse } from '../../types/evaluation'
+import type { ConversationChannel, JourneyTriggerType } from '../../types/journey'
 import styles from './EvaluationDatasetDetailPage.module.css'
+
+const TRIGGER_TYPES: JourneyTriggerType[] = [
+  'LEAD_CREATED',
+  'LEAD_QUALIFIED',
+  'APPOINTMENT_BOOKED',
+  'APPOINTMENT_COMPLETED',
+  'CONVERSATION_STARTED',
+  'OUTCOME_EVENT',
+]
+const CHANNELS: ConversationChannel[] = ['WHATSAPP', 'INSTAGRAM', 'VOICE']
 
 const RUN_STATUS_TONE: Record<string, 'success' | 'warning' | 'danger' | 'info'> = {
   COMPLETED: 'success',
@@ -32,11 +44,19 @@ export function EvaluationDatasetDetailPage() {
   const { organizationId } = useCurrentOrganization()
   const { datasetId } = useParams<{ datasetId: string }>()
   const [showCaseForm, setShowCaseForm] = useState(false)
+  const [caseType, setCaseType] = useState<EvaluationCaseType>('CHAT')
   const [input, setInput] = useState('')
   const [expectedTool, setExpectedTool] = useState('')
   const [forbidTool, setForbidTool] = useState('')
   const [expectedAnswerHints, setExpectedAnswerHints] = useState('')
   const [requireApproval, setRequireApproval] = useState(false)
+  // Journey-case-only fields.
+  const [journeyId, setJourneyId] = useState('')
+  const [triggerType, setTriggerType] = useState<JourneyTriggerType>('LEAD_CREATED')
+  const [expectedJourneyStarted, setExpectedJourneyStarted] = useState<'' | 'true' | 'false'>('')
+  const [expectedSelectedChannel, setExpectedSelectedChannel] = useState('')
+  const [expectedConditionResult, setExpectedConditionResult] = useState<'' | 'true' | 'false'>('')
+  const [expectedJourneyOutcome, setExpectedJourneyOutcome] = useState('')
   const [formError, setFormError] = useState<string | null>(null)
   const [isSaving, setIsSaving] = useState(false)
   const [isRunning, setIsRunning] = useState(false)
@@ -44,6 +64,7 @@ export function EvaluationDatasetDetailPage() {
   const [selectedRun, setSelectedRun] = useState<EvaluationRunResponse | null>(null)
 
   const { data: dataset } = useAsync(() => evaluationsApi.getDataset(organizationId!, datasetId!), [organizationId, datasetId])
+  const { data: journeys } = useAsync(() => journeysApi.list(organizationId!), [organizationId])
   const {
     data: cases,
     isLoading: casesLoading,
@@ -63,27 +84,48 @@ export function EvaluationDatasetDetailPage() {
     [organizationId, activeRun?.id],
   )
 
+  function resetCaseForm() {
+    setInput('')
+    setExpectedTool('')
+    setForbidTool('')
+    setExpectedAnswerHints('')
+    setRequireApproval(false)
+    setJourneyId('')
+    setTriggerType('LEAD_CREATED')
+    setExpectedJourneyStarted('')
+    setExpectedSelectedChannel('')
+    setExpectedConditionResult('')
+    setExpectedJourneyOutcome('')
+  }
+
   async function handleAddCase() {
     setFormError(null)
     if (!input.trim()) {
-      setFormError('Enter the input message this case sends to the agent.')
+      setFormError('Enter a short label describing this case.')
+      return
+    }
+    if (caseType === 'JOURNEY' && !journeyId) {
+      setFormError('Select which journey this case triggers.')
       return
     }
     setIsSaving(true)
     try {
       await evaluationsApi.addCase(organizationId!, datasetId!, {
         input,
-        expectedTool: expectedTool || undefined,
-        forbidTool: forbidTool || undefined,
-        expectedAnswerHints: expectedAnswerHints || undefined,
+        expectedTool: caseType === 'CHAT' ? expectedTool || undefined : undefined,
+        forbidTool: caseType === 'CHAT' ? forbidTool || undefined : undefined,
+        expectedAnswerHints: caseType === 'CHAT' ? expectedAnswerHints || undefined : undefined,
         requireApproval,
+        caseType,
+        journeyId: caseType === 'JOURNEY' ? journeyId : undefined,
+        triggerType: caseType === 'JOURNEY' ? triggerType : undefined,
+        expectedJourneyStarted: expectedJourneyStarted === '' ? undefined : expectedJourneyStarted === 'true',
+        expectedSelectedChannel: expectedSelectedChannel || undefined,
+        expectedConditionResult: expectedConditionResult === '' ? undefined : expectedConditionResult === 'true',
+        expectedJourneyOutcome: expectedJourneyOutcome || undefined,
       })
       setShowCaseForm(false)
-      setInput('')
-      setExpectedTool('')
-      setForbidTool('')
-      setExpectedAnswerHints('')
-      setRequireApproval(false)
+      resetCaseForm()
       await reloadCases()
     } catch (err) {
       setFormError(toFriendlyError(err).message)
@@ -127,23 +169,99 @@ export function EvaluationDatasetDetailPage() {
         {showCaseForm && (
           <div className={styles.formCard}>
             {formError && <p className={styles.error}>{formError}</p>}
+            <fieldset style={{ border: 'none', padding: 0, margin: '0 0 12px 0' }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', marginRight: '16px' }}>
+                <input type="radio" name="case-type" checked={caseType === 'CHAT'} onChange={() => setCaseType('CHAT')} />
+                Chat
+              </label>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                <input type="radio" name="case-type" checked={caseType === 'JOURNEY'} onChange={() => setCaseType('JOURNEY')} />
+                Journey
+              </label>
+            </fieldset>
             <div className={styles.formGrid}>
               <label className={styles.fullWidth}>
-                Input message
-                <Textarea value={input} onChange={(e) => setInput(e.target.value)} rows={2} />
+                {caseType === 'CHAT' ? 'Input message' : 'Case label'}
+                <Textarea
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  rows={2}
+                  placeholder={caseType === 'CHAT' ? undefined : 'e.g. "New lead starts the WhatsApp follow-up journey"'}
+                />
               </label>
-              <label>
-                Expected tool called
-                <Input value={expectedTool} onChange={(e) => setExpectedTool(e.target.value)} placeholder="book_appointment" />
-              </label>
-              <label>
-                Forbidden tool
-                <Input value={forbidTool} onChange={(e) => setForbidTool(e.target.value)} placeholder="send_email" />
-              </label>
-              <label className={styles.fullWidth}>
-                Expected answer hints (one per line)
-                <Textarea value={expectedAnswerHints} onChange={(e) => setExpectedAnswerHints(e.target.value)} rows={2} />
-              </label>
+
+              {caseType === 'CHAT' ? (
+                <>
+                  <label>
+                    Expected tool called
+                    <Input value={expectedTool} onChange={(e) => setExpectedTool(e.target.value)} placeholder="book_appointment" />
+                  </label>
+                  <label>
+                    Forbidden tool
+                    <Input value={forbidTool} onChange={(e) => setForbidTool(e.target.value)} placeholder="send_email" />
+                  </label>
+                  <label className={styles.fullWidth}>
+                    Expected answer hints (one per line)
+                    <Textarea value={expectedAnswerHints} onChange={(e) => setExpectedAnswerHints(e.target.value)} rows={2} />
+                  </label>
+                </>
+              ) : (
+                <>
+                  <label>
+                    Journey
+                    <Select value={journeyId} onChange={(e) => setJourneyId(e.target.value)}>
+                      <option value="">Select a journey</option>
+                      {journeys?.map((j) => (
+                        <option key={j.id} value={j.id}>
+                          {j.name}
+                        </option>
+                      ))}
+                    </Select>
+                  </label>
+                  <label>
+                    Trigger
+                    <Select value={triggerType} onChange={(e) => setTriggerType(e.target.value as JourneyTriggerType)}>
+                      {TRIGGER_TYPES.map((t) => (
+                        <option key={t} value={t}>
+                          {t.replaceAll('_', ' ')}
+                        </option>
+                      ))}
+                    </Select>
+                  </label>
+                  <label>
+                    Journey should start
+                    <Select value={expectedJourneyStarted} onChange={(e) => setExpectedJourneyStarted(e.target.value as '' | 'true' | 'false')}>
+                      <option value="">No assertion</option>
+                      <option value="true">Yes</option>
+                      <option value="false">No</option>
+                    </Select>
+                  </label>
+                  <label>
+                    Expected selected channel
+                    <Select value={expectedSelectedChannel} onChange={(e) => setExpectedSelectedChannel(e.target.value)}>
+                      <option value="">No assertion</option>
+                      {CHANNELS.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </Select>
+                  </label>
+                  <label>
+                    Expected condition result
+                    <Select value={expectedConditionResult} onChange={(e) => setExpectedConditionResult(e.target.value as '' | 'true' | 'false')}>
+                      <option value="">No assertion</option>
+                      <option value="true">True branch</option>
+                      <option value="false">False branch</option>
+                    </Select>
+                  </label>
+                  <label>
+                    Expected journey outcome
+                    <Input value={expectedJourneyOutcome} onChange={(e) => setExpectedJourneyOutcome(e.target.value)} placeholder="JOURNEY_COMPLETED" />
+                  </label>
+                </>
+              )}
+
               <label className={styles.checkboxLabel}>
                 <input type="checkbox" checked={requireApproval} onChange={(e) => setRequireApproval(e.target.checked)} />
                 Requires human approval
@@ -164,8 +282,9 @@ export function EvaluationDatasetDetailPage() {
                 <table className={styles.table}>
                   <thead>
                     <tr>
+                      <th>Type</th>
                       <th>Input</th>
-                      <th>Expected tool</th>
+                      <th>Expected tool / channel</th>
                       <th>Forbidden tool</th>
                       <th>Approval required</th>
                     </tr>
@@ -173,8 +292,11 @@ export function EvaluationDatasetDetailPage() {
                   <tbody>
                     {items.map((c) => (
                       <tr key={c.id}>
+                        <td>
+                          <Badge tone={c.caseType === 'JOURNEY' ? 'info' : 'neutral'}>{c.caseType}</Badge>
+                        </td>
                         <td className={styles.inputCell}>{c.input}</td>
-                        <td>{c.expectedTool ?? '-'}</td>
+                        <td>{c.caseType === 'JOURNEY' ? (c.expectedSelectedChannel ?? '-') : (c.expectedTool ?? '-')}</td>
                         <td>{c.forbidTool ?? '-'}</td>
                         <td>{c.requireApproval ? 'Yes' : 'No'}</td>
                       </tr>
@@ -255,9 +377,24 @@ export function EvaluationDatasetDetailPage() {
                     <td>{result.latencyMs !== null ? `${result.latencyMs}ms` : '-'}</td>
                     <td className={styles.inputCell}>{result.failureReason ?? '-'}</td>
                     <td>
-                      {result.traceId && (
-                        <Link to={`/organizations/${organizationId}/traces/${result.traceId}`}>View trace</Link>
-                      )}
+                      <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                        {result.traceId && <Link to={`/organizations/${organizationId}/traces/${result.traceId}`}>View trace</Link>}
+                        {result.journeyExecutionId && (
+                          <Link to={`/organizations/${organizationId}/journeys/executions/${result.journeyExecutionId}`}>View journey</Link>
+                        )}
+                        <Button
+                          variant="ghost"
+                          onClick={async () => {
+                            const replayed = await evaluationsApi.replay(organizationId!, activeRun.id, result.id)
+                            const newRuns = await evaluationsApi.listRuns(organizationId!, datasetId!)
+                            const newRun = newRuns.find((r) => r.id === replayed.runId) ?? null
+                            setSelectedRun(newRun)
+                            await reloadRuns()
+                          }}
+                        >
+                          Replay
+                        </Button>
+                      </div>
                     </td>
                   </tr>
                 ))}

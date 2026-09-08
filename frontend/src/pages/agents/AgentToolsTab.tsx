@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useAsync } from '../../hooks/useAsync'
+import { useUiMode } from '../../context/UiModeContext'
 import { toolsApi } from '../../api/tools'
 import { Card } from '../../components/ui/Card'
 import { AsyncBoundary } from '../../components/ui/AsyncBoundary'
@@ -43,6 +44,8 @@ const DEFAULT_AVAILABILITY_CONFIG: AvailabilityConfig = {
 
 /** Lets an agent explicitly enable/disable/configure platform tools -- see AgentToolController. Every tool starts disabled; the model only ever receives tools enabled here. */
 export function AgentToolsTab({ organizationId, agentId }: { organizationId: string; agentId: string }) {
+  const { mode } = useUiMode()
+  const isClient = mode === 'client'
   const {
     data: tools,
     isLoading,
@@ -81,10 +84,11 @@ export function AgentToolsTab({ organizationId, agentId }: { organizationId: str
   }
 
   return (
-    <Card title="Tools">
+    <Card title={isClient ? 'Actions' : 'Tools'}>
       <p className={styles.hint}>
-        Only tools enabled here are ever offered to this agent's model. A tool must be explicitly enabled to be used --
-        no agent automatically receives every available tool.
+        {isClient
+          ? 'Actions your AI Employee can take. An action must be turned on to be used.'
+          : "Only tools enabled here are ever offered to this agent's model. A tool must be explicitly enabled to be used -- no agent automatically receives every available tool."}
       </p>
       {actionError && <p className={styles.error}>{actionError}</p>}
 
@@ -118,7 +122,7 @@ export function AgentToolsTab({ organizationId, agentId }: { organizationId: str
                       ))}
                     </select>
                   </label>
-                  {tool.requiresConfiguration && (
+                  {tool.requiresConfiguration && (!isClient || tool.toolName === 'check_availability') && (
                     <Button variant="secondary" onClick={() => setConfiguringTool(tool)}>
                       Configure
                     </Button>

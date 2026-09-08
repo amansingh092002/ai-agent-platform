@@ -11,12 +11,12 @@ import java.util.Base64;
  * exists to resist brute-forcing low-entropy human passwords, which is irrelevant for an
  * already-256-bit random value, and BCrypt silently truncates input beyond 72 bytes.
  */
-final class TokenHasher {
+public final class TokenHasher {
 
     private TokenHasher() {
     }
 
-    static String sha256(String rawValue) {
+    public static String sha256(String rawValue) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             byte[] hash = digest.digest(rawValue.getBytes(StandardCharsets.UTF_8));

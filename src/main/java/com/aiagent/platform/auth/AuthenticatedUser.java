@@ -37,6 +37,17 @@ public class AuthenticatedUser implements UserDetails {
         return user.getNumericId();
     }
 
+    /** Phase R1.1: always freshly loaded from the database this request (see {@link
+     * CustomUserDetailsService#loadUserById}), never cached in the JWT itself -- promoting or
+     * demoting a user takes effect on their very next request, not just their next login. */
+    public PlatformRole getPlatformRole() {
+        return user.getPlatformRole();
+    }
+
+    public boolean isPlatformAdmin() {
+        return user.getPlatformRole() == PlatformRole.ADMIN;
+    }
+
     @Override
     public Collection<? extends GrantedAuthority> getAuthorities() {
         return Collections.emptyList();

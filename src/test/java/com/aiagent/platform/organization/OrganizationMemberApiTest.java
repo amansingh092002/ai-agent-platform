@@ -1,6 +1,8 @@
 package com.aiagent.platform.organization;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -183,6 +185,48 @@ class OrganizationMemberApiTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + memberToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(2));
+    }
+
+    @Test
+    void aMemberAndAViewerEachSeeTheirOwnMoreLimitedPermissionSetViaSelfMembershipEndpoint() throws Exception {
+        String ownerToken = registerAndLogin("permsowner" + UUID.randomUUID(), "password123");
+        OrganizationResponse org = createOrganization(ownerToken, "Permission Matrix Org");
+
+        String memberUsername = "permsmember" + UUID.randomUUID();
+        String memberToken = registerAndLogin(memberUsername, "password123");
+        long memberNumericId = numericIdOf(memberUsername);
+        mockMvc.perform(post("/api/organizations/" + org.id() + "/members")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new AddMemberRequest(memberNumericId, systemRoleId("MEMBER")))))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(get("/api/organizations/" + org.id() + "/members/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + memberToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.roleName").value("MEMBER"))
+                .andExpect(jsonPath("$.permissions", hasItem("AGENT_MANAGE")))
+                .andExpect(jsonPath("$.permissions", not(hasItem("ORGANIZATION_MANAGE"))))
+                .andExpect(jsonPath("$.permissions", not(hasItem("MEMBER_MANAGE"))))
+                .andExpect(jsonPath("$.permissions", not(hasItem("ORGANIZATION_DELETE"))));
+
+        String viewerUsername = "permsviewer" + UUID.randomUUID();
+        String viewerToken = registerAndLogin(viewerUsername, "password123");
+        long viewerNumericId = numericIdOf(viewerUsername);
+        mockMvc.perform(post("/api/organizations/" + org.id() + "/members")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new AddMemberRequest(viewerNumericId, systemRoleId("VIEWER")))))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(get("/api/organizations/" + org.id() + "/members/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + viewerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.roleName").value("VIEWER"))
+                .andExpect(jsonPath("$.permissions", hasItem("AGENT_VIEW")))
+                .andExpect(jsonPath("$.permissions", not(hasItem("AGENT_MANAGE"))));
     }
 
     @Test

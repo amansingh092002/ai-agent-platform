@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { AxiosError } from 'axios'
 import { AgentToolsTab } from './AgentToolsTab'
 import { toolsApi } from '../../api/tools'
+import { useUiMode } from '../../context/UiModeContext'
 import type { AvailableToolResponse } from '../../types/tool'
 
 vi.mock('../../api/tools', () => ({
@@ -14,6 +15,20 @@ vi.mock('../../api/tools', () => ({
     patch: vi.fn(),
   },
 }))
+
+vi.mock('../../context/UiModeContext', () => ({ useUiMode: vi.fn() }))
+
+function mockMode(mode: 'client' | 'admin') {
+  vi.mocked(useUiMode).mockReturnValue({
+    roleName: null,
+    permissions: new Set(),
+    hasPermission: vi.fn(),
+    canAccessAdmin: mode === 'admin',
+    mode,
+    isLoading: false,
+    error: null,
+  })
+}
 
 const KNOWLEDGE_TOOL: AvailableToolResponse = {
   toolName: 'search_knowledge_base',
@@ -79,6 +94,7 @@ describe('AgentToolsTab', () => {
   beforeEach(() => {
     vi.mocked(toolsApi.listAvailable).mockReset()
     vi.mocked(toolsApi.patch).mockReset()
+    mockMode('admin')
   })
 
   it('shows a loading state before the tools resolve', () => {
@@ -183,6 +199,27 @@ describe('AgentToolsTab', () => {
     await screen.findByText('Knowledge Search')
 
     expect(screen.getAllByRole('button', { name: 'Configure' })).toHaveLength(1)
+  })
+
+  it('client mode: renders as "Actions" and hides raw-JSON configuration for any tool other than the one with a purpose-built form', async () => {
+    mockMode('client')
+    const rawJsonConfigTool: AvailableToolResponse = {
+      ...LEAD_TOOL,
+      toolName: 'some_other_tool',
+      displayName: 'Some Other Tool',
+      requiresConfiguration: true,
+      configurationJson: '{"secretInternalSetting":"value"}',
+    }
+    vi.mocked(toolsApi.listAvailable).mockResolvedValue([AVAILABILITY_TOOL, rawJsonConfigTool])
+
+    renderTab()
+    await screen.findByText('Check Availability')
+
+    expect(screen.getByRole('heading', { name: 'Actions' })).toBeInTheDocument()
+    // the availability tool keeps its business-friendly (timezone/hours/days) Configure form
+    expect(screen.getAllByRole('button', { name: 'Configure' })).toHaveLength(1)
+    // never a route to the raw-JSON fallback form for any other tool in client mode
+    expect(screen.queryByText('Some Other Tool')).toBeInTheDocument()
   })
 
   it('opens the configuration modal pre-filled from the saved configuration and saves edits', async () => {

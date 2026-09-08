@@ -5,7 +5,10 @@ import com.aiagent.platform.billing.PlanLimitService;
 import com.aiagent.platform.organization.dto.AddMemberRequest;
 import com.aiagent.platform.organization.dto.CreateOrganizationRequest;
 import com.aiagent.platform.organization.dto.OrganizationMemberResponse;
+import com.aiagent.platform.organization.dto.MemberCandidateResponse;
+import com.aiagent.platform.organization.dto.OrganizationMembershipSelfResponse;
 import com.aiagent.platform.organization.dto.OrganizationResponse;
+import com.aiagent.platform.organization.dto.SystemRoleResponse;
 import com.aiagent.platform.organization.dto.UpdateMemberRoleRequest;
 import com.aiagent.platform.organization.dto.UpdateOrganizationRequest;
 import com.aiagent.platform.rbac.Role;
@@ -55,6 +58,24 @@ public class OrganizationService {
         this.roleRepository = roleRepository;
         this.userRepository = userRepository;
         this.planLimitService = planLimitService;
+    }
+
+    /**
+     * Phase R1.1: creates the {@link Organization} row for a client being onboarded by an ADMIN
+     * via {@code ClientOnboardingService}, with no owner assigned yet -- the invited client's
+     * {@code User} doesn't exist until they accept their invitation, so there is no
+     * {@code creatorUserId} available at this point the way {@link #createOrganization} always
+     * has one. {@code ClientOnboardingService} adds the client as a member itself once their
+     * account is created, via the same {@code OrganizationMembershipService.addMember} this class
+     * already uses.
+     */
+    @Transactional
+    public Organization createOrganizationShell(String name) {
+        Organization organization = new Organization();
+        organization.setName(name);
+        organization.setSlug(generateUniqueSlug(name));
+        organization.setStatus(OrganizationStatus.ACTIVE);
+        return organizationRepository.save(organization);
     }
 
     @Transactional
@@ -122,6 +143,60 @@ public class OrganizationService {
         return organizationMemberRepository.findByOrganizationIdWithOrganizationAndRole(organizationId).stream()
                 .map(this::toMemberResponse)
                 .toList();
+    }
+
+    /**
+     * The caller's own membership and resolved permissions in one organization (Phase R1). Open to
+     * any active member, same as {@link #listMembers} -- knowing one's own role/permissions is not
+     * a privileged operation. Uses {@link RoleRepository#findWithPermissionsById} (already used by
+     * {@code OrganizationMembershipService.requirePermission}) so the returned list is always the
+     * exact set that gates real authorization decisions, never a separately maintained copy.
+     */
+    @Transactional(readOnly = true)
+    public OrganizationMembershipSelfResponse getMyMembership(UUID organizationId, Long userId) {
+        OrganizationMember membership = organizationMembershipService.getActiveMembership(organizationId, userId);
+        Role role = roleRepository.findWithPermissionsById(membership.getRole().getId())
+                .orElseThrow(() -> new EntityNotFoundException("Role not found: " + membership.getRole().getId()));
+        List<String> permissions = role.getPermissions().stream()
+                .map(com.aiagent.platform.rbac.Permission::getCode)
+                .sorted()
+                .toList();
+        return new OrganizationMembershipSelfResponse(organizationId, userId, role.getId(), role.getName(), permissions);
+    }
+
+    /**
+     * The four seeded system roles, so a caller can populate a role picker without already
+     * knowing a role's UUID (see {@link SystemRoleResponse}'s Javadoc for why this was missing).
+     * Open to any active member -- role names are already visible to any active member via {@link
+     * #listMembers}, so listing them independently discloses nothing new. Returned in a fixed,
+     * predictable order rather than the database's arbitrary row order.
+     */
+    @Transactional(readOnly = true)
+    public List<SystemRoleResponse> listAssignableRoles(UUID organizationId, Long userId) {
+        organizationMembershipService.getActiveMembership(organizationId, userId);
+        List<String> order = List.of("OWNER", "ADMIN", "MEMBER", "VIEWER");
+        return roleRepository.findByOrganizationIdIsNull().stream()
+                .sorted((a, b) -> Integer.compare(order.indexOf(a.getName()), order.indexOf(b.getName())))
+                .map(role -> new SystemRoleResponse(role.getId(), role.getName()))
+                .toList();
+    }
+
+    /**
+     * Resolves an email to the numeric user id {@link #addMember} actually requires (see {@link
+     * MemberCandidateResponse}'s Javadoc). Gated on {@code MEMBER_MANAGE} -- the same permission
+     * {@link #addMember} itself requires -- rather than left open to any active member, since this
+     * is only ever useful as a pre-step to inviting someone and resolving arbitrary emails to
+     * platform accounts is exactly the kind of account-enumeration surface that permission gate
+     * exists to avoid leaving wide open.
+     */
+    @Transactional(readOnly = true)
+    public MemberCandidateResponse findMemberCandidateByEmail(UUID organizationId, Long actingUserId, String email) {
+        OrganizationMember callerMembership = organizationMembershipService.getActiveMembership(organizationId, actingUserId);
+        organizationMembershipService.requirePermission(callerMembership, PERMISSION_MEMBER_MANAGE);
+
+        com.aiagent.platform.auth.User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new EntityNotFoundException("No account found with email: " + email));
+        return new MemberCandidateResponse(user.getNumericId(), user.getUsername(), user.getEmail());
     }
 
     @Transactional

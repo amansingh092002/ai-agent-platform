@@ -11,28 +11,28 @@
 }
 
 .metaLabel {
-  font-size: 0.75rem;
+  font-size: var(--font-size-xs);
   text-transform: uppercase;
   letter-spacing: 0.03em;
   color: var(--color-text-muted);
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
 }
 
 .metaValue {
   margin-top: 4px;
-  font-size: 0.875rem;
+  font-size: var(--font-size-sm);
   word-break: break-all;
 }
 
 .empty {
-  font-size: 0.875rem;
+  font-size: var(--font-size-sm);
   color: var(--color-text-secondary);
 }
 
 .messages {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--space-4);
 }
 
 .messageRow {
@@ -53,30 +53,39 @@
 
 .bubble {
   max-width: 70%;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   padding: var(--space-3) var(--space-4);
   background: var(--color-bg);
+  box-shadow: var(--shadow-xs);
 }
 
 .messageRow[data-role='ASSISTANT'] .bubble {
-  background: var(--color-primary-soft);
+  background: var(--color-primary);
+  color: #fff;
+}
+
+.messageRow[data-role='ASSISTANT'] .bubbleMeta {
+  color: rgba(255, 255, 255, 0.7);
 }
 
 .messageRow[data-role='SYSTEM'] .bubble {
   background: transparent;
   border: 1px dashed var(--color-border-strong);
+  box-shadow: none;
   max-width: 90%;
 }
 
 .bubbleText {
-  font-size: 0.875rem;
+  font-size: var(--font-size-sm);
   white-space: pre-wrap;
   word-break: break-word;
+  line-height: var(--line-height-relaxed);
 }
 
 .bubbleMeta {
   display: block;
   margin-top: var(--space-2);
-  font-size: 0.7rem;
+  font-size: var(--font-size-xs);
+  text-transform: capitalize;
   color: var(--color-text-muted);
 }

@@ -82,6 +82,25 @@ public class CustomerChannelIdentity extends BaseAuditableEntity {
     @Column(name = "last_verified_at")
     private LocalDateTime lastVerifiedAt;
 
+    /**
+     * Phase Q1: simple, incrementally-updated per-channel response-history counters -- {@code
+     * SmartChannelSelector}'s "response rate" scoring input, deliberately a pair of counters
+     * rather than a heavy interaction-log table (sufficient for the phase's own "messages sent /
+     * replies / response rate" example). {@link #messagesSent} == 0 is treated as UNKNOWN/no-
+     * penalty by the selector, never coerced into a 0% rate.
+     */
+    @Column(name = "messages_sent", nullable = false)
+    private int messagesSent;
+
+    @Column(name = "replies_received", nullable = false)
+    private int repliesReceived;
+
+    @Column(name = "last_message_sent_at")
+    private LocalDateTime lastMessageSentAt;
+
+    @Column(name = "last_reply_at")
+    private LocalDateTime lastReplyAt;
+
     public UUID getId() {
         return id;
     }
@@ -148,5 +167,37 @@ public class CustomerChannelIdentity extends BaseAuditableEntity {
 
     public void setLastVerifiedAt(LocalDateTime lastVerifiedAt) {
         this.lastVerifiedAt = lastVerifiedAt;
+    }
+
+    public int getMessagesSent() {
+        return messagesSent;
+    }
+
+    public void setMessagesSent(int messagesSent) {
+        this.messagesSent = messagesSent;
+    }
+
+    public int getRepliesReceived() {
+        return repliesReceived;
+    }
+
+    public void setRepliesReceived(int repliesReceived) {
+        this.repliesReceived = repliesReceived;
+    }
+
+    public LocalDateTime getLastMessageSentAt() {
+        return lastMessageSentAt;
+    }
+
+    public void setLastMessageSentAt(LocalDateTime lastMessageSentAt) {
+        this.lastMessageSentAt = lastMessageSentAt;
+    }
+
+    public LocalDateTime getLastReplyAt() {
+        return lastReplyAt;
+    }
+
+    public void setLastReplyAt(LocalDateTime lastReplyAt) {
+        this.lastReplyAt = lastReplyAt;
     }
 }

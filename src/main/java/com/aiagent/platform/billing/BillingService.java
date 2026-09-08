@@ -395,6 +395,10 @@ public class BillingService {
                 limits.crmEnabled(),
                 limits.emailEnabled(),
                 limits.memoryEnabled(),
-                limits.widgetEnabled());
+                limits.widgetEnabled(),
+                limits.whatsappEnabled(),
+                limits.instagramEnabled(),
+                limits.voiceEnabled(),
+                limits.journeyAutomationEnabled());
     }
 }

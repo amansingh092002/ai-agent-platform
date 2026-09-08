@@ -1,6 +1,7 @@
 import { useParams } from 'react-router-dom'
 import { useCurrentOrganization } from '../../hooks/useCurrentOrganization'
 import { useAsync } from '../../hooks/useAsync'
+import { useUiMode } from '../../context/UiModeContext'
 import { journeysApi } from '../../api/journeys'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { Card } from '../../components/ui/Card'
@@ -25,12 +26,18 @@ const REASON_LABEL: Record<string, string> = {
 export function JourneyExecutionDetailPage() {
   const { organizationId } = useCurrentOrganization()
   const { executionId } = useParams<{ executionId: string }>()
+  const { mode } = useUiMode()
+  const isClient = mode === 'client'
 
   const { data: execution, isLoading, error, reload } = useAsync(
     () => journeysApi.getExecution(organizationId!, executionId!),
     [organizationId, executionId],
   )
   const { data: attempts } = useAsync(() => journeysApi.listActionAttempts(organizationId!, executionId!), [organizationId, executionId])
+  const { data: conditionEvaluations } = useAsync(
+    () => journeysApi.listConditionEvaluations(organizationId!, executionId!),
+    [organizationId, executionId],
+  )
 
   async function handleCancel() {
     await journeysApi.cancelExecution(organizationId!, executionId!)
@@ -62,18 +69,22 @@ export function JourneyExecutionDetailPage() {
                   <span className={styles.readonlyLabel}>Primary channel</span>
                   <span>{exec.primaryChannel}</span>
                 </div>
-                <div className={styles.readonlyRow}>
-                  <span className={styles.readonlyLabel}>Next run</span>
-                  <span>{exec.nextRunAt ? formatDate(exec.nextRunAt) : '--'}</span>
-                </div>
+                {!isClient && (
+                  <div className={styles.readonlyRow}>
+                    <span className={styles.readonlyLabel}>Next run</span>
+                    <span>{exec.nextRunAt ? formatDate(exec.nextRunAt) : '--'}</span>
+                  </div>
+                )}
                 <div className={styles.readonlyRow}>
                   <span className={styles.readonlyLabel}>Started</span>
                   <span>{formatDate(exec.startedAt)}</span>
                 </div>
-                <div className={styles.readonlyRow}>
-                  <span className={styles.readonlyLabel}>Expires</span>
-                  <span>{formatDate(exec.expiresAt)}</span>
-                </div>
+                {!isClient && (
+                  <div className={styles.readonlyRow}>
+                    <span className={styles.readonlyLabel}>Expires</span>
+                    <span>{formatDate(exec.expiresAt)}</span>
+                  </div>
+                )}
                 {exec.endedReason && (
                   <div className={styles.readonlyRow}>
                     <span className={styles.readonlyLabel}>Ended reason</span>
@@ -90,7 +101,7 @@ export function JourneyExecutionDetailPage() {
               )}
             </Card>
 
-            <Card title="Channel selection history">
+            <Card title={isClient ? 'Recent activity' : 'Channel selection history'}>
               {!attempts || attempts.length === 0 ? (
                 <p>No outbound action has been attempted yet.</p>
               ) : (
@@ -98,29 +109,55 @@ export function JourneyExecutionDetailPage() {
                   <table className={styles.table}>
                     <thead>
                       <tr>
-                        <th>Requested</th>
-                        <th>Selected</th>
-                        <th>Decision</th>
-                        <th>Why</th>
-                        <th>Fallback tried</th>
-                        <th>Outcome</th>
-                        <th>When</th>
+                        {isClient ? (
+                          <>
+                            <th>Channel</th>
+                            <th>Outcome</th>
+                            <th>When</th>
+                          </>
+                        ) : (
+                          <>
+                            <th>Requested</th>
+                            <th>Selected</th>
+                            <th>Decision</th>
+                            <th>Why</th>
+                            <th>Fallback tried</th>
+                            <th>Outcome</th>
+                            <th>Smart selection reasoning</th>
+                            <th>When</th>
+                          </>
+                        )}
                       </tr>
                     </thead>
                     <tbody>
                       {attempts.map((attempt) => (
                         <tr key={attempt.id}>
-                          <td>{attempt.requestedChannel}</td>
-                          <td>{attempt.selectedChannel ?? '--'}</td>
-                          <td>{attempt.decision}</td>
-                          <td>{REASON_LABEL[attempt.reasonCode ?? ''] ?? attempt.reasonCode ?? '--'}</td>
-                          <td>{attempt.fallbackAttempted ? 'Yes' : 'No'}</td>
-                          <td>
-                            <Badge tone={attempt.outcome === 'SUCCESS' ? 'success' : attempt.outcome === 'FAILED' ? 'danger' : 'neutral'}>
-                              {attempt.outcome}
-                            </Badge>
-                          </td>
-                          <td>{formatDate(attempt.createdAt)}</td>
+                          {isClient ? (
+                            <>
+                              <td>{attempt.selectedChannel ?? attempt.requestedChannel}</td>
+                              <td>
+                                <Badge tone={attempt.outcome === 'SUCCESS' ? 'success' : attempt.outcome === 'FAILED' ? 'danger' : 'neutral'}>
+                                  {attempt.outcome}
+                                </Badge>
+                              </td>
+                              <td>{formatDate(attempt.createdAt)}</td>
+                            </>
+                          ) : (
+                            <>
+                              <td>{attempt.requestedChannel}</td>
+                              <td>{attempt.selectedChannel ?? '--'}</td>
+                              <td>{attempt.decision}</td>
+                              <td>{REASON_LABEL[attempt.reasonCode ?? ''] ?? attempt.reasonCode ?? '--'}</td>
+                              <td>{attempt.fallbackAttempted ? 'Yes' : 'No'}</td>
+                              <td>
+                                <Badge tone={attempt.outcome === 'SUCCESS' ? 'success' : attempt.outcome === 'FAILED' ? 'danger' : 'neutral'}>
+                                  {attempt.outcome}
+                                </Badge>
+                              </td>
+                              <td>{attempt.selectionReason ?? '--'}</td>
+                              <td>{formatDate(attempt.createdAt)}</td>
+                            </>
+                          )}
                         </tr>
                       ))}
                     </tbody>
@@ -128,6 +165,41 @@ export function JourneyExecutionDetailPage() {
                 </div>
               )}
             </Card>
+
+            {!isClient && (
+              <Card title="Condition evaluations">
+                {!conditionEvaluations || conditionEvaluations.length === 0 ? (
+                  <p>No CONDITION step has been evaluated yet.</p>
+                ) : (
+                  <div style={{ overflowX: 'auto' }}>
+                    <table className={styles.table}>
+                      <thead>
+                        <tr>
+                          <th>Field</th>
+                          <th>Operator</th>
+                          <th>Value</th>
+                          <th>Result</th>
+                          <th>When</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {conditionEvaluations.map((evaluation) => (
+                          <tr key={evaluation.id}>
+                            <td>{evaluation.conditionField.replaceAll('_', ' ')}</td>
+                            <td>{evaluation.conditionOperator.replaceAll('_', ' ')}</td>
+                            <td>{evaluation.conditionValue ?? '--'}</td>
+                            <td>
+                              <Badge tone={evaluation.result ? 'success' : 'neutral'}>{evaluation.result ? 'True' : 'False'}</Badge>
+                            </td>
+                            <td>{formatDate(evaluation.createdAt)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </Card>
+            )}
           </>
         )}
       </AsyncBoundary>

@@ -2,6 +2,7 @@ package com.aiagent.platform.journey;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
@@ -187,15 +188,15 @@ class JourneyExecutionRunnerTest {
         connectWhatsApp(orgId);
         UUID customerId = createCustomerWithIdentity(orgId, ConversationChannel.WHATSAPP, "15551110000", true);
         List<JourneyStepSnapshot> steps = List.of(
-                new JourneyStepSnapshot(UUID.randomUUID(), 0, JourneyStepType.SEND_MESSAGE, null, List.of(), null, "Follow up", null),
-                new JourneyStepSnapshot(UUID.randomUUID(), 1, JourneyStepType.WAIT, null, List.of(), 60, null, null),
-                new JourneyStepSnapshot(UUID.randomUUID(), 2, JourneyStepType.END, null, List.of(), null, null, null));
+                new JourneyStepSnapshot(UUID.randomUUID(), 0, JourneyStepType.SEND_MESSAGE, null, List.of(), null, "Follow up", null, null, null, null, null, null, null, null),
+                new JourneyStepSnapshot(UUID.randomUUID(), 1, JourneyStepType.WAIT, null, List.of(), 60, null, null, null, null, null, null, null, null, null),
+                new JourneyStepSnapshot(UUID.randomUUID(), 2, JourneyStepType.END, null, List.of(), null, null, null, null, null, null, null, null, null, null));
         UUID journeyId = createJourney(orgId, agentId);
         UUID executionId = createExecution(orgId, journeyId, agentId, customerId, ConversationChannel.WHATSAPP, steps);
 
         runner.process(executionId);
 
-        verify(whatsAppChatService).handleInboundMessage(eq(orgId), eq(agentId), eq("15551110000"), eq("Follow up"));
+        verify(whatsAppChatService).handleInboundMessage(eq(orgId), eq(agentId), eq("15551110000"), eq("Follow up"), eq(false));
         JourneyExecution afterSend = executionRepository.findById(executionId).orElseThrow();
         assertThat(afterSend.getCurrentStepOrder()).isEqualTo(1);
         assertThat(afterSend.getStatus()).isEqualTo(JourneyExecutionStatus.PENDING);
@@ -223,8 +224,8 @@ class JourneyExecutionRunnerTest {
         giveBilling(orgId, BillingPlan.FREE); // Voice not subscribed on FREE
         UUID customerId = createCustomerWithIdentity(orgId, ConversationChannel.VOICE, "15552220000", true);
         List<JourneyStepSnapshot> steps = List.of(
-                new JourneyStepSnapshot(UUID.randomUUID(), 0, JourneyStepType.MAKE_CALL, null, List.of(), null, "Follow-up call", null),
-                new JourneyStepSnapshot(UUID.randomUUID(), 1, JourneyStepType.END, null, List.of(), null, null, null));
+                new JourneyStepSnapshot(UUID.randomUUID(), 0, JourneyStepType.MAKE_CALL, null, List.of(), null, "Follow-up call", null, null, null, null, null, null, null, null),
+                new JourneyStepSnapshot(UUID.randomUUID(), 1, JourneyStepType.END, null, List.of(), null, null, null, null, null, null, null, null, null, null));
         UUID journeyId = createJourney(orgId, agentId);
         UUID executionId = createExecution(orgId, journeyId, agentId, customerId, ConversationChannel.VOICE, steps);
 
@@ -247,8 +248,8 @@ class JourneyExecutionRunnerTest {
         connectInstagram(orgId);
         UUID customerId = createCustomerWithIdentity(orgId, ConversationChannel.INSTAGRAM, "igsid-runner-1", false);
         List<JourneyStepSnapshot> steps = List.of(
-                new JourneyStepSnapshot(UUID.randomUUID(), 0, JourneyStepType.SEND_MESSAGE, ConversationChannel.INSTAGRAM, List.of(), null, "Hi", null),
-                new JourneyStepSnapshot(UUID.randomUUID(), 1, JourneyStepType.END, null, List.of(), null, null, null));
+                new JourneyStepSnapshot(UUID.randomUUID(), 0, JourneyStepType.SEND_MESSAGE, ConversationChannel.INSTAGRAM, List.of(), null, "Hi", null, null, null, null, null, null, null, null),
+                new JourneyStepSnapshot(UUID.randomUUID(), 1, JourneyStepType.END, null, List.of(), null, null, null, null, null, null, null, null, null, null));
         UUID journeyId = createJourney(orgId, agentId);
         UUID executionId = createExecution(orgId, journeyId, agentId, customerId, ConversationChannel.INSTAGRAM, steps);
 
@@ -257,7 +258,7 @@ class JourneyExecutionRunnerTest {
 
         runner.process(executionId);
 
-        verify(instagramChatService, never()).handleInboundMessage(any(), any(), anyString(), anyString());
+        verify(instagramChatService, never()).handleInboundMessage(any(), any(), anyString(), anyString(), anyBoolean());
         List<JourneyActionAttempt> attempts = actionAttemptRepository.findByExecutionIdOrderByCreatedAtAsc(executionId);
         assertThat(attempts.get(0).getDecision()).isEqualTo(ChannelAvailabilityAction.NOT_SUBSCRIBED);
     }
@@ -270,8 +271,8 @@ class JourneyExecutionRunnerTest {
         connectWhatsApp(orgId);
         UUID customerId = createCustomerWithIdentity(orgId, ConversationChannel.WHATSAPP, "15553330000", true);
         List<JourneyStepSnapshot> steps = List.of(
-                new JourneyStepSnapshot(UUID.randomUUID(), 0, JourneyStepType.SEND_MESSAGE, null, List.of(), null, "Hi", null),
-                new JourneyStepSnapshot(UUID.randomUUID(), 1, JourneyStepType.END, null, List.of(), null, null, null));
+                new JourneyStepSnapshot(UUID.randomUUID(), 0, JourneyStepType.SEND_MESSAGE, null, List.of(), null, "Hi", null, null, null, null, null, null, null, null),
+                new JourneyStepSnapshot(UUID.randomUUID(), 1, JourneyStepType.END, null, List.of(), null, null, null, null, null, null, null, null, null, null));
         UUID journeyId = createJourney(orgId, agentId);
         UUID executionId = createExecution(orgId, journeyId, agentId, customerId, ConversationChannel.WHATSAPP, steps);
         executionRepository.findById(executionId).ifPresent(exec -> {
@@ -281,7 +282,7 @@ class JourneyExecutionRunnerTest {
 
         runner.process(executionId);
 
-        verify(whatsAppChatService, never()).handleInboundMessage(any(), any(), anyString(), anyString());
+        verify(whatsAppChatService, never()).handleInboundMessage(any(), any(), anyString(), anyString(), anyBoolean());
         assertThat(executionRepository.findById(executionId).orElseThrow().getStatus()).isEqualTo(JourneyExecutionStatus.EXPIRED);
     }
 
@@ -290,7 +291,7 @@ class JourneyExecutionRunnerTest {
         UUID orgId = createOrganization();
         UUID agentId = createAgent(orgId);
         UUID journeyId = createJourney(orgId, agentId);
-        List<JourneyStepSnapshot> steps = List.of(new JourneyStepSnapshot(UUID.randomUUID(), 0, JourneyStepType.END, null, List.of(), null, null, null));
+        List<JourneyStepSnapshot> steps = List.of(new JourneyStepSnapshot(UUID.randomUUID(), 0, JourneyStepType.END, null, List.of(), null, null, null, null, null, null, null, null, null, null));
         UUID executionId = createExecution(orgId, journeyId, agentId, null, ConversationChannel.WHATSAPP, steps);
 
         runner.process(executionId);
@@ -305,7 +306,7 @@ class JourneyExecutionRunnerTest {
         UUID orgId = createOrganization();
         UUID agentId = createAgent(orgId);
         UUID journeyId = createJourney(orgId, agentId);
-        List<JourneyStepSnapshot> steps = List.of(new JourneyStepSnapshot(UUID.randomUUID(), 0, JourneyStepType.END, null, List.of(), null, null, null));
+        List<JourneyStepSnapshot> steps = List.of(new JourneyStepSnapshot(UUID.randomUUID(), 0, JourneyStepType.END, null, List.of(), null, null, null, null, null, null, null, null, null, null));
         UUID executionId = createExecution(orgId, journeyId, agentId, null, ConversationChannel.WHATSAPP, steps);
         executionRepository.findById(executionId).ifPresent(exec -> {
             exec.setStatus(JourneyExecutionStatus.PENDING); // not PROCESSING -- i.e. never claimed

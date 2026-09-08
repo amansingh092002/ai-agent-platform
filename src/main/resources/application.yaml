@@ -81,6 +81,16 @@ app:
     expiration-days: ${REFRESH_TOKEN_EXPIRATION_DAYS:30}
   password-reset:
     expiration-minutes: ${PASSWORD_RESET_EXPIRATION_MINUTES:30}
+  client-invitation:
+    # Longer-lived than a password reset: a business onboarding invitation may sit unopened for
+    # a few days (a real person needs to receive and act on the email), unlike a reset link the
+    # same session that requested it usually opens within minutes. Defaults to 7 days.
+    expiration-minutes: ${CLIENT_INVITATION_EXPIRATION_MINUTES:10080}
+  platform-admin:
+    # Unset by default -- see PlatformAdminBootstrapRunner's Javadoc. Set to an already-registered
+    # user's email and restart to promote exactly that one account to platform ADMIN; never
+    # creates an account and is a no-op once that user is already ADMIN.
+    bootstrap-email: ${PLATFORM_ADMIN_BOOTSTRAP_EMAIL:}
   cors:
     # How long (seconds) a browser may cache a CORS preflight response. Not a secret, so it lives
     # here rather than in a profile-specific file, unlike app.cors.allowed-origins.
@@ -472,6 +482,24 @@ app:
       # against a misconfigured journey looping into a de-facto message-spam engine (section 28's
       # explicit "never bypass public channel protection" spirit, applied to proactive outreach).
       max-actions-per-channel-per-hour: ${APP_JOURNEY_MAX_ACTIONS_PER_CHANNEL_PER_HOUR:50}
+    # Phase Q1: stuck-PROCESSING-row recovery -- see JourneyScheduler's Javadoc for the
+    # deliberately conservative rule (mark for manual review, never blindly retry).
+    processing-timeout-minutes: ${APP_JOURNEY_PROCESSING_TIMEOUT_MINUTES:30}
+    smart-channel:
+      # Phase Q1: SmartChannelSelector's configuration-driven weighted-scoring inputs -- see that
+      # class's Javadoc for the exact formula. Every weight here is a scoring input among ALREADY
+      # entitlement-eligible channels only; none of this can ever make an ineligible channel
+      # selectable (see ChannelEntitlementResolver's Javadoc for why that boundary is structural,
+      # not a score comparison).
+      weights:
+        source-channel-match: ${APP_JOURNEY_SMART_CHANNEL_WEIGHT_SOURCE:3}
+        customer-preference-match: ${APP_JOURNEY_SMART_CHANNEL_WEIGHT_PREFERENCE:4}
+        response-rate: ${APP_JOURNEY_SMART_CHANNEL_WEIGHT_RESPONSE_RATE:5}
+        recency: ${APP_JOURNEY_SMART_CHANNEL_WEIGHT_RECENCY:2}
+        action-fit: ${APP_JOURNEY_SMART_CHANNEL_WEIGHT_ACTION_FIT:2}
+      # A reply this recent earns the full recency score; linearly decayed to 0 by the time a
+      # reply is this many days old (or there is no reply at all).
+      recency-decay-days: ${APP_JOURNEY_SMART_CHANNEL_RECENCY_DECAY_DAYS:14}
   knowledge:
     upload:
       # Deliberately modest for this phase's small supported format set (PDF/TXT/Markdown) --

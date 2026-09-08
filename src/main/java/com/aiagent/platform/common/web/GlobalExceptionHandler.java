@@ -21,6 +21,7 @@ import com.aiagent.platform.crm.CrmIntegrationException;
 import com.aiagent.platform.crm.CrmNotConfiguredException;
 import com.aiagent.platform.crm.CrmReauthRequiredException;
 import com.aiagent.platform.email.EmailValidationException;
+import com.aiagent.platform.evaluation.EvaluationCaseNotFoundException;
 import com.aiagent.platform.evaluation.EvaluationDatasetNotFoundException;
 import com.aiagent.platform.evaluation.EvaluationRunNotFoundException;
 import com.aiagent.platform.evaluation.EvaluationResultNotFoundException;
@@ -38,6 +39,8 @@ import com.aiagent.platform.auth.DuplicateUsernameException;
 import com.aiagent.platform.auth.InvalidCredentialsException;
 import com.aiagent.platform.auth.InvalidRefreshTokenException;
 import com.aiagent.platform.auth.InvalidResetTokenException;
+import com.aiagent.platform.admin.InvalidInvitationTokenException;
+import com.aiagent.platform.auth.PlatformAccessDeniedException;
 import com.aiagent.platform.conversation.ConversationNotFoundException;
 import com.aiagent.platform.knowledge.DocumentProcessingException;
 import com.aiagent.platform.memory.MemoryNotFoundException;
@@ -141,6 +144,16 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(InvalidResetTokenException.class)
     public ResponseEntity<ApiError> handleInvalidResetToken(InvalidResetTokenException ex) {
+        return build(HttpStatus.BAD_REQUEST, ex.getMessage());
+    }
+
+    @ExceptionHandler(PlatformAccessDeniedException.class)
+    public ResponseEntity<ApiError> handlePlatformAccessDenied(PlatformAccessDeniedException ex) {
+        return build(HttpStatus.FORBIDDEN, ex.getMessage());
+    }
+
+    @ExceptionHandler(InvalidInvitationTokenException.class)
+    public ResponseEntity<ApiError> handleInvalidInvitationToken(InvalidInvitationTokenException ex) {
         return build(HttpStatus.BAD_REQUEST, ex.getMessage());
     }
 
@@ -647,6 +660,11 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(EvaluationResultNotFoundException.class)
     public ResponseEntity<ApiError> handleEvaluationResultNotFound(EvaluationResultNotFoundException ex) {
+        return build(HttpStatus.NOT_FOUND, ex.getMessage());
+    }
+
+    @ExceptionHandler(EvaluationCaseNotFoundException.class)
+    public ResponseEntity<ApiError> handleEvaluationCaseNotFound(EvaluationCaseNotFoundException ex) {
         return build(HttpStatus.NOT_FOUND, ex.getMessage());
     }
 

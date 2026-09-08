@@ -233,7 +233,7 @@ class EvaluationPlatformApiTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + fx.ownerToken())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(
-                                new CreateEvaluationCaseRequest("Please email me the brochure", "send_email", null, null, null, null, null, null, false, null))))
+                                new CreateEvaluationCaseRequest("Please email me the brochure", "send_email", null, null, null, null, null, null, false, null, null, null, null, null, false, null, null, null, null, null, null, null, null, null, null))))
                 .andExpect(status().isOk());
 
         mockAnthropicServer

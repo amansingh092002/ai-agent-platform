@@ -1,5 +1,5 @@
 .tableScroll {
-  overflow-x: auto;
+  composes: scroll from '../../components/ui/Table.module.css';
   margin: calc(-1 * var(--space-5));
 }
 
@@ -9,9 +9,10 @@
 
 .table th {
   text-align: left;
-  font-size: 0.75rem;
+  font-size: var(--font-size-xs);
   text-transform: uppercase;
   letter-spacing: 0.03em;
+  font-weight: var(--font-weight-semibold);
   color: var(--color-text-muted);
   padding: var(--space-3) var(--space-5);
   border-bottom: 1px solid var(--color-border);
@@ -20,7 +21,7 @@
 .table td {
   padding: var(--space-3) var(--space-5);
   border-bottom: 1px solid var(--color-border);
-  font-size: 0.8rem;
+  font-size: var(--font-size-sm);
 }
 
 .table tr:last-child td {
@@ -29,13 +30,27 @@
 
 .row {
   cursor: pointer;
+  transition: background-color var(--transition-fast) var(--ease-standard);
 }
 .row:hover td {
   background: var(--color-bg);
 }
 
 .idCell {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.75rem;
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-xs);
   color: var(--color-text-secondary);
+}
+
+.customerLink {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--color-primary);
+  font-weight: var(--font-weight-medium);
+  text-decoration: none;
+}
+
+.customerLink:hover {
+  text-decoration: underline;
 }

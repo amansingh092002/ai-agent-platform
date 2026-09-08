@@ -18,11 +18,7 @@
 }
 
 .error {
-  font-size: 0.85rem;
-  color: var(--color-danger);
-  background: var(--color-danger-soft);
-  border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-3);
+  composes: error from '../../styles/shared.module.css';
 }
 
 .actions {

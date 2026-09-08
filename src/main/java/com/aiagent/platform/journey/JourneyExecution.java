@@ -119,6 +119,23 @@ public class JourneyExecution extends BaseAuditableEntity {
     @Column(name = "ended_reason", length = 60)
     private String endedReason;
 
+    /** Phase Q1: when {@link JourneyExecutionRepository#claimDue} actually claimed this row -- lets {@code JourneyScheduler}'s recovery pass detect a stuck {@code PROCESSING} row (a crashed worker) by age, never by blindly retrying it (see that scheduler's Javadoc). */
+    @Column(name = "processing_started_at")
+    private LocalDateTime processingStartedAt;
+
+    /**
+     * Phase Q1.1 (found via manual E2E -- see {@code V34}'s migration comment): {@code true} only
+     * for an execution {@code JourneyEvaluationExecutor} created, set atomically at creation time
+     * (never a separate follow-up write, which would leave a race window). The REAL, unmodified
+     * {@code JourneyScheduler} structurally can never claim a row where this is {@code true} (see
+     * {@link JourneyExecutionRepository#claimDue}'s {@code WHERE} clause) -- only {@link
+     * JourneyExecutionRepository#claimEvaluationDue} can, and only {@code
+     * JourneyEvaluationExecutor} calls that method. This is what makes it safe for an evaluation
+     * execution to be a REAL row in this table rather than some separate, parallel structure.
+     */
+    @Column(name = "is_evaluation", nullable = false)
+    private boolean isEvaluation;
+
     @Version
     @Column(name = "version", nullable = false)
     private Long version;
@@ -289,5 +306,21 @@ public class JourneyExecution extends BaseAuditableEntity {
 
     public Long getVersion() {
         return version;
+    }
+
+    public LocalDateTime getProcessingStartedAt() {
+        return processingStartedAt;
+    }
+
+    public void setProcessingStartedAt(LocalDateTime processingStartedAt) {
+        this.processingStartedAt = processingStartedAt;
+    }
+
+    public boolean isEvaluation() {
+        return isEvaluation;
+    }
+
+    public void setEvaluation(boolean evaluation) {
+        this.isEvaluation = evaluation;
     }
 }

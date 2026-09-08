@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useCurrentOrganization } from '../../hooks/useCurrentOrganization'
 import { useAsync } from '../../hooks/useAsync'
+import { useUiMode } from '../../context/UiModeContext'
 import { voiceApi } from '../../api/voice'
 import { agentsApi } from '../../api/agents'
 import { PageHeader } from '../../components/ui/PageHeader'
@@ -34,8 +35,15 @@ const PURPOSE_LABEL: Record<OutboundCallPurpose, string> = {
  */
 export function CallsListPage() {
   const { organizationId } = useCurrentOrganization()
+  const { mode } = useUiMode()
   const [sessionsPage, setSessionsPage] = useState(0)
   const [schedulesPage, setSchedulesPage] = useState(0)
+
+  const { data: agents } = useAsync(() => agentsApi.list(organizationId!), [organizationId])
+  const agentNameById = useMemo(
+    () => Object.fromEntries((agents ?? []).map((agent) => [agent.id, agent.name])),
+    [agents],
+  )
 
   const sessions = useAsync(() => voiceApi.listSessions(organizationId!, sessionsPage), [organizationId, sessionsPage])
   const schedules = useAsync(() => voiceApi.listOutboundSchedules(organizationId!, schedulesPage), [organizationId, schedulesPage])
@@ -47,7 +55,14 @@ export function CallsListPage() {
 
   return (
     <div>
-      <PageHeader title="Calls" description="Call history and outbound calling for the Voice channel." />
+      <PageHeader
+        title="Calls"
+        description={
+          mode === 'client'
+            ? 'Calls your AI Employees have made and received.'
+            : 'Call history and outbound calling for the Voice channel.'
+        }
+      />
 
       <Card title="Call history">
         <AsyncBoundary
@@ -59,10 +74,17 @@ export function CallsListPage() {
         >
           {(result) =>
             result.content.length === 0 ? (
-              <EmptyState title="No calls yet" description="Inbound and outbound calls will appear here once Voice is connected." />
+              <EmptyState
+                title="No calls yet"
+                description={
+                  mode === 'client'
+                    ? 'Calls your AI Employees make and receive will appear here.'
+                    : 'Inbound and outbound calls will appear here once Voice is connected.'
+                }
+              />
             ) : (
               <>
-                <VoiceSessionsTable sessions={result.content} />
+                <VoiceSessionsTable sessions={result.content} mode={mode} agentNameById={agentNameById} />
                 <Pagination page={result.page} totalPages={result.totalPages} onPageChange={setSessionsPage} />
               </>
             )

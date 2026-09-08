@@ -27,6 +27,8 @@ describe('ProtectedRoute', () => {
     vi.mocked(useAuth).mockReturnValue({
       isAuthenticated: true,
       user: null,
+      platformRole: null,
+      isPlatformRoleLoading: false,
       login: vi.fn(),
       register: vi.fn(),
       logout: vi.fn(),
@@ -41,6 +43,8 @@ describe('ProtectedRoute', () => {
     vi.mocked(useAuth).mockReturnValue({
       isAuthenticated: false,
       user: null,
+      platformRole: null,
+      isPlatformRoleLoading: false,
       login: vi.fn(),
       register: vi.fn(),
       logout: vi.fn(),

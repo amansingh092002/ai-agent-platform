@@ -11,6 +11,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.ObjectMapper;
 
 /**
  * Section 13's mandatory customer-response cancellation: when a customer replies on any channel
@@ -29,6 +30,16 @@ import org.springframework.transaction.support.TransactionTemplate;
  * this satisfies via the simplest safe interpretation: the customer is now in a live, human/agent-
  * handled conversation, so there is nothing further for the automated journey to responsibly do.
  * Never merely pauses indefinitely (the phase's own explicit "do not merely pause" requirement).
+ *
+ * <p><strong>Phase Q1 exception -- opt-in branching on {@code CUSTOMER_REPLIED}:</strong> a
+ * journey that explicitly authors a {@code CONDITION} step on {@link
+ * ConditionField#CUSTOMER_REPLIED} is deliberately asking to observe a reply and branch on it,
+ * which the above hard-cancellation would otherwise make impossible (the execution would already
+ * be {@code COMPLETED} before ever reaching that step). For an execution whose frozen {@link
+ * JourneyExecution#getStepsSnapshot()} contains such a step, this listener does NOT hard-complete
+ * -- it only records {@link JourneyExecution#getLastCustomerReplyAt()} and leaves the execution
+ * {@code PENDING}, so the next scheduler tick evaluates the condition normally. Every other
+ * execution keeps the EXACT original hard-cancellation behavior, unchanged.
  */
 @Component
 public class JourneyResponseListener {
@@ -38,18 +49,24 @@ public class JourneyResponseListener {
 
     private final CustomerIdentityService customerIdentityService;
     private final JourneyExecutionRepository executionRepository;
+    private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
 
     public JourneyResponseListener(
-            CustomerIdentityService customerIdentityService, JourneyExecutionRepository executionRepository, PlatformTransactionManager transactionManager) {
+            CustomerIdentityService customerIdentityService,
+            JourneyExecutionRepository executionRepository,
+            ObjectMapper objectMapper,
+            PlatformTransactionManager transactionManager) {
         this.customerIdentityService = customerIdentityService;
         this.executionRepository = executionRepository;
+        this.objectMapper = objectMapper;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
     /** Never throws -- called inline from the real-time inbound message path, which must never fail because journey bookkeeping had a problem. */
     public void onCustomerReplied(UUID organizationId, ConversationChannel channel, String externalIdentity) {
         try {
+            customerIdentityService.recordReplyReceived(organizationId, channel, externalIdentity);
             customerIdentityService.findIdentity(organizationId, channel, externalIdentity)
                     .map(CustomerChannelIdentity::getCustomerId)
                     .ifPresent(customerId -> cancelPendingExecutions(organizationId, customerId));
@@ -64,17 +81,30 @@ public class JourneyResponseListener {
                 if (!execution.getOrganizationId().equals(organizationId)) {
                     continue;
                 }
+                boolean branchesOnReply = branchesOnCustomerReplied(execution);
                 transactionTemplate.executeWithoutResult(txStatus -> executionRepository.findById(execution.getId()).ifPresent(exec -> {
                     if (exec.getStatus() != JourneyExecutionStatus.PENDING) {
                         return;
                     }
-                    exec.setStatus(JourneyExecutionStatus.COMPLETED);
-                    exec.setEndedReason("CUSTOMER_RESPONDED");
-                    exec.setNextRunAt(null);
                     exec.setLastCustomerReplyAt(LocalDateTime.now());
+                    if (!branchesOnReply) {
+                        exec.setStatus(JourneyExecutionStatus.COMPLETED);
+                        exec.setEndedReason("CUSTOMER_RESPONDED");
+                        exec.setNextRunAt(null);
+                    }
                     executionRepository.save(exec);
                 }));
             }
         }
+    }
+
+    private boolean branchesOnCustomerReplied(JourneyExecution execution) {
+        return deserializeSteps(execution.getStepsSnapshot()).stream().anyMatch(s -> s.conditionField() == ConditionField.CUSTOMER_REPLIED);
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<JourneyStepSnapshot> deserializeSteps(String json) {
+        return (List<JourneyStepSnapshot>) (List<?>) objectMapper.readValue(
+                json, objectMapper.getTypeFactory().constructCollectionType(List.class, JourneyStepSnapshot.class));
     }
 }

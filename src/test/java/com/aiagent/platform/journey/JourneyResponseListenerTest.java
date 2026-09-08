@@ -96,7 +96,7 @@ class JourneyResponseListenerTest {
         execution.setJourneyId(journeyId);
         execution.setJourneyVersion(0L);
         execution.setStepsSnapshot(objectMapper.writeValueAsString(List.of(
-                new JourneyStepSnapshot(UUID.randomUUID(), 0, JourneyStepType.WAIT, null, List.of(), 1440, null, null))));
+                new JourneyStepSnapshot(UUID.randomUUID(), 0, JourneyStepType.WAIT, null, List.of(), 1440, null, null, null, null, null, null, null, null, null))));
         execution.setCustomerId(customerId);
         execution.setAgentId(agentId);
         execution.setSourceChannel(ConversationChannel.WHATSAPP);

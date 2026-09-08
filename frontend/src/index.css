@@ -1,33 +1,95 @@
+/*
+ * Design tokens (Phase R2). Every existing token name/value is preserved unchanged -- nothing
+ * here is a breaking rename -- new tokens are additive so the whole app can adopt them
+ * incrementally. Standard breakpoints used by new responsive work in this phase: 640px (mobile),
+ * 768px (tablet), 1024px (small laptop -- also where the sidebar collapses, see Sidebar.module.css
+ * / DashboardLayout.module.css's pre-existing 900px breakpoint, left as-is), 1280px (desktop).
+ */
 :root {
-  --color-bg: #f6f7f9;
+  /*
+   * Brand palette (Phase R2.5). A distinct violet-to-cyan "AI workforce" identity, deliberately
+   * not the generic single-purple-accent look: --color-primary anchors buttons/links/focus as
+   * before, --brand-gradient-* is the signature gradient used sparingly (primary CTA, the auth
+   * hero panel, the sidebar's active-item glow) so it reads as intentional brand, not decoration
+   * repeated everywhere.
+   */
+  --color-bg: #f5f6fb;
   --color-surface: #ffffff;
-  --color-border: #e4e7ec;
-  --color-border-strong: #d0d5dd;
+  --color-surface-raised: #ffffff;
+  --color-border: #e5e7f0;
+  --color-border-strong: #cfd2e3;
+  --color-overlay: rgba(11, 12, 26, 0.5);
 
-  --color-text: #0f172a;
-  --color-text-secondary: #5c6579;
-  --color-text-muted: #8a93a6;
+  --color-text: #12142b;
+  --color-text-secondary: #5a5d78;
+  --color-text-muted: #8b8ea8;
+  --color-text-tertiary: #a6a9c2;
 
-  --color-primary: #4338ca;
-  --color-primary-hover: #372aa8;
-  --color-primary-soft: #eef0fd;
+  --color-primary: #5b4ff0;
+  --color-primary-hover: #4c3fe6;
+  --color-primary-active: #3f33cf;
+  --color-primary-soft: #eeecfe;
+
+  --brand-gradient-start: #6d5ef5;
+  --brand-gradient-mid: #4f6bf6;
+  --brand-gradient-end: #22c7e5;
+  --brand-gradient: linear-gradient(135deg, var(--brand-gradient-start) 0%, var(--brand-gradient-mid) 55%, var(--brand-gradient-end) 100%);
+
+  /* The dark "ink" surface family -- used by the sidebar and the auth hero panel, the two places
+     this phase deliberately breaks from the light canvas to give the product a distinct identity
+     instead of white-on-white everywhere. */
+  --color-ink: #0d0e1f;
+  --color-ink-raised: #16172f;
+  --color-ink-border: rgba(255, 255, 255, 0.09);
+  --color-ink-text: #eef0fb;
+  --color-ink-text-secondary: #a9acc9;
+  --color-ink-text-muted: #767a9c;
 
   --color-success: #15803d;
   --color-success-soft: #eafaf1;
   --color-warning: #b45309;
   --color-warning-soft: #fef6e7;
-  --color-danger: #b91c1c;
-  --color-danger-soft: #fdecec;
+  --color-danger: #c0293e;
+  --color-danger-soft: #fdecef;
   --color-info: #0369a1;
   --color-info-soft: #eaf6fd;
+
+  /* Typography scale -- one consistent ramp instead of ad hoc rem values per component. */
+  --font-family-base:
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif,
+    'Apple Color Emoji', 'Segoe UI Emoji';
+  --font-family-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --font-size-xs: 0.75rem;
+  --font-size-sm: 0.8125rem;
+  --font-size-md: 0.875rem;
+  --font-size-base: 0.9375rem;
+  --font-size-lg: 1.0625rem;
+  --font-size-xl: 1.25rem;
+  --font-size-2xl: 1.5rem;
+  --font-size-3xl: 1.875rem;
+
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+
+  --line-height-tight: 1.2;
+  --line-height-normal: 1.45;
+  --line-height-relaxed: 1.6;
 
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 14px;
+  --radius-full: 999px;
 
-  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.06);
-  --shadow-md: 0 4px 12px rgba(16, 24, 40, 0.08);
+  --shadow-xs: 0 1px 2px rgba(23, 24, 62, 0.04);
+  --shadow-sm: 0 1px 3px rgba(23, 24, 62, 0.07), 0 1px 2px rgba(23, 24, 62, 0.05);
+  --shadow-md: 0 8px 24px rgba(23, 24, 62, 0.1), 0 2px 6px rgba(23, 24, 62, 0.06);
+  --shadow-lg: 0 20px 48px rgba(23, 24, 62, 0.16), 0 6px 16px rgba(23, 24, 62, 0.08);
+  --shadow-primary: 0 8px 20px rgba(91, 79, 240, 0.28);
 
+  --space-0: 0px;
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -35,6 +97,30 @@
   --space-5: 24px;
   --space-6: 32px;
   --space-7: 48px;
+  --space-8: 64px;
+
+  /* Component heights -- shared by Button/Input/Select so mixed rows of controls line up. */
+  --control-height-sm: 32px;
+  --control-height-md: 38px;
+  --control-height-lg: 44px;
+
+  --transition-fast: 120ms;
+  --transition-base: 180ms;
+  --transition-slow: 260ms;
+  --ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
+
+  --focus-ring-color: var(--color-primary);
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+
+  /* z-index scale -- keeps stacking order predictable as more floating layers (Menu, Toast,
+     Tooltip) join the pre-existing Modal/Sidebar-overlay/mobile-backdrop stack. */
+  --z-dropdown: 20;
+  --z-sticky: 30;
+  --z-overlay: 80;
+  --z-modal: 100;
+  --z-toast: 110;
+  --z-tooltip: 120;
 
   color-scheme: light;
 }
@@ -51,12 +137,19 @@ body,
 
 body {
   margin: 0;
-  font-family:
-    -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif,
-    'Apple Color Emoji', 'Segoe UI Emoji';
-  background: var(--color-bg);
+  font-family: var(--font-family-base);
+  font-size: var(--font-size-base);
+  line-height: var(--line-height-normal);
+  /* A very subtle, fixed radial tint behind the whole app -- reads as depth, not "a colorful
+     page": content surfaces (Card, Table, etc.) stay opaque white/near-white on top of it. */
+  background:
+    radial-gradient(1200px 600px at 8% -10%, rgba(109, 94, 245, 0.07), transparent 60%),
+    radial-gradient(900px 500px at 100% 0%, rgba(34, 199, 229, 0.05), transparent 55%),
+    var(--color-bg);
+  background-attachment: fixed;
   color: var(--color-text);
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 h1,
@@ -65,6 +158,14 @@ h3,
 h4,
 p {
   margin: 0;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-tight);
 }
 
 a {
@@ -90,9 +191,10 @@ input:focus-visible,
 select:focus-visible,
 textarea:focus-visible,
 button:focus-visible,
-a:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
+a:focus-visible,
+[tabindex]:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 table {
@@ -102,4 +204,17 @@ table {
 
 ::selection {
   background: var(--color-primary-soft);
+}
+
+/* A user who has asked their OS for reduced motion gets it everywhere, with no per-component
+   opt-out required -- covers every transition/animation this phase adds. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

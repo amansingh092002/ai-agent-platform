@@ -2,15 +2,16 @@ import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useCurrentOrganization } from '../../hooks/useCurrentOrganization'
 import { useAsync } from '../../hooks/useAsync'
+import { useUiMode } from '../../context/UiModeContext'
 import { knowledgeApi } from '../../api/knowledge'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { AsyncBoundary } from '../../components/ui/AsyncBoundary'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Button } from '../../components/ui/Button'
-import { Card } from '../../components/ui/Card'
 import { Modal } from '../../components/ui/Modal'
 import { FormField } from '../../components/ui/FormField'
 import { Input, Textarea } from '../../components/ui/Input'
+import { KnowledgeBaseIcon } from '../../components/ui/icons'
 import { toFriendlyError } from '../../utils/errors'
 import { formatDate } from '../../utils/formatters'
 import styles from './KnowledgeBaseListPage.module.css'
@@ -18,6 +19,8 @@ import styles from './KnowledgeBaseListPage.module.css'
 export function KnowledgeBaseListPage() {
   const { organizationId } = useCurrentOrganization()
   const navigate = useNavigate()
+  const { mode } = useUiMode()
+  const isClient = mode === 'client'
   const [isCreateOpen, setIsCreateOpen] = useState(false)
   const {
     data: knowledgeBases,
@@ -29,9 +32,9 @@ export function KnowledgeBaseListPage() {
   return (
     <div>
       <PageHeader
-        title="Knowledge Bases"
+        title={isClient ? 'Business Knowledge' : 'Knowledge Bases'}
         description="Give your agents grounded knowledge from uploaded documents."
-        actions={<Button onClick={() => setIsCreateOpen(true)}>Create knowledge base</Button>}
+        actions={<Button onClick={() => setIsCreateOpen(true)}>{isClient ? 'Add business knowledge' : 'Create knowledge base'}</Button>}
       />
 
       <AsyncBoundary
@@ -44,6 +47,7 @@ export function KnowledgeBaseListPage() {
         {(list) =>
           list.length === 0 ? (
             <EmptyState
+              icon={<KnowledgeBaseIcon width={22} height={22} />}
               title="No knowledge bases yet"
               description="Create a knowledge base, upload documents to it, then attach it to an agent so its answers can be grounded in your content."
               action={<Button onClick={() => setIsCreateOpen(true)}>Create your first knowledge base</Button>}
@@ -51,16 +55,18 @@ export function KnowledgeBaseListPage() {
           ) : (
             <div className={styles.grid}>
               {list.map((kb) => (
-                <Card key={kb.id} className={styles.card}>
-                  <button
-                    className={styles.cardButton}
-                    onClick={() => navigate(`/organizations/${organizationId}/knowledge-bases/${kb.id}`)}
-                  >
-                    <span className={styles.name}>{kb.name}</span>
-                    <p className={styles.description}>{kb.description || 'No description'}</p>
-                    <p className={styles.meta}>Updated {formatDate(kb.updatedAt)}</p>
-                  </button>
-                </Card>
+                <button
+                  key={kb.id}
+                  className={styles.card}
+                  onClick={() => navigate(`/organizations/${organizationId}/knowledge-bases/${kb.id}`)}
+                >
+                  <span className={styles.icon} aria-hidden="true">
+                    <KnowledgeBaseIcon width={20} height={20} />
+                  </span>
+                  <span className={styles.name}>{kb.name}</span>
+                  <p className={styles.description}>{kb.description || 'No description'}</p>
+                  <p className={styles.meta}>Updated {formatDate(kb.updatedAt)}</p>
+                </button>
               ))}
             </div>
           )

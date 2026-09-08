@@ -4,28 +4,271 @@
   gap: var(--space-5);
 }
 
-.orgMeta {
-  font-size: 0.875rem;
+/* Hero identity band -- replaces the plain "Card with a title" org summary with a distinct,
+   higher-visual-weight strip that leads with the AI-workforce framing before any numbers. */
+.hero {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-5) var(--space-6);
+  box-shadow: var(--shadow-xs);
+  flex-wrap: wrap;
+}
+
+.heroIdentity {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.heroIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  flex-shrink: 0;
+  border-radius: var(--radius-md);
+  background: var(--brand-gradient);
+  color: #fff;
+  box-shadow: 0 6px 16px rgba(91, 79, 240, 0.3);
+}
+
+.heroEyebrow {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-text-muted);
+}
+
+.heroTitle {
+  margin-top: 2px;
+  font-size: var(--font-size-2xl);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.heroMeta {
+  margin-top: var(--space-1);
+  font-size: var(--font-size-sm);
   color: var(--color-text-secondary);
   display: flex;
   align-items: center;
   gap: var(--space-2);
 }
 
-.statGrid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-4);
+.heroDivider {
+  width: 1px;
+  align-self: stretch;
+  background: var(--color-border);
 }
 
-@media (max-width: 1100px) {
-  .statGrid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+.heroStat {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.heroStatValue {
+  font-size: var(--font-size-3xl);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text);
+  line-height: var(--line-height-tight);
+}
+
+.heroStatValueMuted {
+  color: var(--color-text-muted);
+  font-weight: var(--font-weight-semibold);
+}
+
+.heroStatLabel {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+
+.heroBadge {
+  margin-left: auto;
+}
+
+.nudge {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-6);
+  background: var(--color-surface);
+  background-image: radial-gradient(500px 260px at 0% 0%, rgba(109, 94, 245, 0.08), transparent 60%),
+    radial-gradient(400px 220px at 100% 100%, rgba(34, 199, 229, 0.06), transparent 60%);
+  box-shadow: var(--shadow-xs);
+  flex-wrap: wrap;
+}
+
+.nudgeIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  flex-shrink: 0;
+  border-radius: var(--radius-lg);
+  background: var(--brand-gradient);
+  color: #fff;
+  box-shadow: 0 8px 20px rgba(91, 79, 240, 0.28);
+}
+
+.nudgeContent {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+
+.nudgeTitle {
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text);
+}
+
+.nudgeDescription {
+  margin-top: var(--space-1);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+  max-width: 48ch;
+}
+
+/* Main content grid -- stats on the left, "needs attention" as its own visually distinct column
+   on the right, expressing the "what's happening -> what needs attention" hierarchy side by side
+   on wide screens, stacked on narrow ones. */
+.mainGrid {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: var(--space-5);
+  align-items: start;
+}
+
+@media (max-width: 1024px) {
+  .mainGrid {
+    grid-template-columns: 1fr;
   }
+}
+
+.statGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
 }
 
 @media (max-width: 600px) {
   .statGrid {
     grid-template-columns: 1fr;
   }
+}
+
+.attentionCard {
+  height: 100%;
+}
+
+.allCaughtUp {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+}
+
+.allCaughtUpIcon {
+  color: var(--color-success);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.allCaughtUpTitle {
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text);
+}
+
+.allCaughtUpDescription {
+  margin-top: 2px;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+
+.attentionList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.attentionItem {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-2);
+  margin: 0 calc(-1 * var(--space-2));
+  border-radius: var(--radius-sm);
+  text-decoration: none;
+  color: inherit;
+  transition: background-color var(--transition-fast) var(--ease-standard);
+}
+
+.attentionItem:hover {
+  background: var(--color-bg);
+}
+
+.attentionIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: var(--radius-sm);
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+}
+
+.attentionText {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attentionAction {
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text);
+}
+
+.attentionTime {
+  flex-shrink: 0;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+}
+
+.attentionViewAll {
+  margin-top: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-primary);
+  text-decoration: none;
+}
+
+.attentionViewAll:hover {
+  text-decoration: underline;
 }

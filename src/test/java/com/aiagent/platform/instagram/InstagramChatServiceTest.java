@@ -118,7 +118,7 @@ class InstagramChatServiceTest {
         ConversationMessage assistantMessage = new ConversationMessage();
         assistantMessage.setContent("Sure, here are our hours.");
         ChatService.ChatResult result = ChatService.ChatResult.completed(UUID.randomUUID(), assistantMessage);
-        when(chatService.sendMessage(eq(agentId), any(), eq("What are your hours?"))).thenReturn(result);
+        when(chatService.sendMessage(eq(agentId), any(), eq("What are your hours?"), eq(false))).thenReturn(result);
 
         instagramChatService.handleInboundMessage(organizationId, agentId, "customer-igsid-3", "What are your hours?");
 
@@ -130,7 +130,7 @@ class InstagramChatServiceTest {
         setUpOrgAndAgent();
         ChatService.ChatResult result =
                 ChatService.ChatResult.approvalRequired(UUID.randomUUID(), UUID.randomUUID(), "Your request has been sent for confirmation.");
-        when(chatService.sendMessage(eq(agentId), any(), any())).thenReturn(result);
+        when(chatService.sendMessage(eq(agentId), any(), any(), eq(false))).thenReturn(result);
 
         instagramChatService.handleInboundMessage(organizationId, agentId, "customer-igsid-4", "Book me an appointment");
 
@@ -140,7 +140,7 @@ class InstagramChatServiceTest {
     @Test
     void handleInboundMessageNeverThrowsWhenTheDownstreamPipelineFails() {
         setUpOrgAndAgent();
-        when(chatService.sendMessage(any(), any(), any())).thenThrow(new RuntimeException("boom"));
+        when(chatService.sendMessage(any(), any(), any(), eq(false))).thenThrow(new RuntimeException("boom"));
 
         instagramChatService.handleInboundMessage(organizationId, agentId, "customer-igsid-5", "hello");
 

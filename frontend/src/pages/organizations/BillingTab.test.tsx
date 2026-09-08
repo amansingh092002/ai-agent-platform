@@ -33,6 +33,10 @@ const FREE_BILLING: BillingResponse = {
   emailEnabled: false,
   memoryEnabled: false,
   widgetEnabled: true,
+  whatsappEnabled: false,
+  instagramEnabled: false,
+  voiceEnabled: false,
+  journeyAutomationEnabled: false,
 }
 
 const ACTIVE_STARTER_BILLING: BillingResponse = {

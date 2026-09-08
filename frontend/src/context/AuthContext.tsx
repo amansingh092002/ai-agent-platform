@@ -4,10 +4,15 @@ import { AUTH_LOGOUT_EVENT } from '../api/client'
 import { tokenStorage } from '../utils/tokenStorage'
 import { userStorage, type StoredUser } from '../utils/userStorage'
 import { decodeJwtSubject } from '../utils/jwt'
+import type { PlatformRole } from '../types/auth'
 
 interface AuthContextValue {
   isAuthenticated: boolean
   user: StoredUser | null
+  /** Phase R1.1: null while still loading (or logged out) -- never guess; every consumer must
+   * treat "not yet known" as its own state, never silently default to CLIENT or ADMIN. */
+  platformRole: PlatformRole | null
+  isPlatformRoleLoading: boolean
   login: (usernameOrEmail: string, password: string) => Promise<void>
   register: (username: string, email: string, password: string) => Promise<void>
   logout: () => Promise<void>
@@ -18,6 +23,30 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined)
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<StoredUser | null>(() => userStorage.get())
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => tokenStorage.getAccessToken() !== null)
+  const [platformRole, setPlatformRole] = useState<PlatformRole | null>(null)
+  const [isPlatformRoleLoading, setIsPlatformRoleLoading] = useState(false)
+
+  const loadPlatformRole = useCallback(async () => {
+    setIsPlatformRoleLoading(true)
+    try {
+      const me = await authApi.me()
+      setPlatformRole(me.platformRole)
+    } catch {
+      // A failed /me call (e.g. a token that's about to be refreshed) leaves platformRole null
+      // rather than guessing -- route guards treat null the same as "still loading."
+      setPlatformRole(null)
+    } finally {
+      setIsPlatformRoleLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (isAuthenticated) {
+      void loadPlatformRole()
+    } else {
+      setPlatformRole(null)
+    }
+  }, [isAuthenticated, loadPlatformRole])
 
   useEffect(() => {
     function handleForcedLogout() {
@@ -25,6 +54,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       userStorage.clear()
       setUser(null)
       setIsAuthenticated(false)
+      setPlatformRole(null)
     }
     window.addEventListener(AUTH_LOGOUT_EVENT, handleForcedLogout)
     return () => window.removeEventListener(AUTH_LOGOUT_EVENT, handleForcedLogout)
@@ -68,11 +98,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     userStorage.clear()
     setUser(null)
     setIsAuthenticated(false)
+    setPlatformRole(null)
   }, [])
 
   const value = useMemo<AuthContextValue>(
-    () => ({ isAuthenticated, user, login, register, logout }),
-    [isAuthenticated, user, login, register, logout],
+    () => ({ isAuthenticated, user, platformRole, isPlatformRoleLoading, login, register, logout }),
+    [isAuthenticated, user, platformRole, isPlatformRoleLoading, login, register, logout],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

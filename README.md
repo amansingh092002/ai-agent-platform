@@ -46,7 +46,7 @@ None of these have defaults on `prod` — the values themselves are not document
 | `HUBSPOT_CLIENT_ID`, `HUBSPOT_CLIENT_SECRET`, `HUBSPOT_REDIRECT_URI`, `APP_CRM_ENCRYPTION_KEY` | Required only if any organization connects HubSpot — see [CRM + Email Integrations](#crm--email-integrations). Not required to start the app itself. |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_STARTER`, `STRIPE_PRICE_PRO`, `STRIPE_PRICE_BUSINESS`, `STRIPE_SUCCESS_URL`, `STRIPE_CANCEL_URL` | Required only if the organization uses paid billing at all — see [Billing + Stripe Integration](#billing--stripe-integration). Not required to start the app itself; every organization stays on the FREE plan (fully functional, enforced) without any of these set. |
 
-Optional, all have sane defaults on every profile (see `application.yaml`): `SERVER_PORT` (8089), `JWT_ACCESS_TOKEN_EXPIRATION_MINUTES` (15), `REFRESH_TOKEN_EXPIRATION_DAYS` (30), `PASSWORD_RESET_EXPIRATION_MINUTES` (30), `CHAT_MAX_HISTORY_MESSAGES` (20), `APP_CORS_PREFLIGHT_MAX_AGE_SECONDS` (3600), `SMTP_PORT` (587, prod only), `SMTP_FROM_NAME` (blank), `APP_EMAIL_MAX_SUBJECT_LENGTH` (200), `APP_EMAIL_MAX_BODY_LENGTH` (5000), the `RATE_LIMIT_*` variables below, the `app.knowledge.*` variables in [Knowledge Base + RAG](#knowledge-base--rag), and the `app.billing.plans.*` plan limits in [Billing + Stripe Integration](#billing--stripe-integration).
+Optional, all have sane defaults on every profile (see `application.yaml`): `SERVER_PORT` (8089), `JWT_ACCESS_TOKEN_EXPIRATION_MINUTES` (15), `REFRESH_TOKEN_EXPIRATION_DAYS` (30), `PASSWORD_RESET_EXPIRATION_MINUTES` (30), `CLIENT_INVITATION_EXPIRATION_MINUTES` (10080 / 7 days — see [Platform Roles + Admin-Controlled Client Onboarding](#platform-roles--admin-controlled-client-onboarding-phase-r11)), `PLATFORM_ADMIN_BOOTSTRAP_EMAIL` (blank/no-op — see the same section's "Bootstrapping the first ADMIN"), `CHAT_MAX_HISTORY_MESSAGES` (20), `APP_CORS_PREFLIGHT_MAX_AGE_SECONDS` (3600), `SMTP_PORT` (587, prod only), `SMTP_FROM_NAME` (blank), `APP_EMAIL_MAX_SUBJECT_LENGTH` (200), `APP_EMAIL_MAX_BODY_LENGTH` (5000), the `RATE_LIMIT_*` variables below, the `app.knowledge.*` variables in [Knowledge Base + RAG](#knowledge-base--rag), and the `app.billing.plans.*` plan limits in [Billing + Stripe Integration](#billing--stripe-integration).
 
 ## Database configuration
 
@@ -1293,17 +1293,721 @@ New migration `V31__create_customer_360_and_journey_schema.sql` — purely addit
 ### Known V1 limitations (documented honestly)
 
 - Voice inbound customer-reply cancellation is not wired (WhatsApp/Instagram are) — Voice's
-  real-time streaming pipeline has no equivalent single choke point yet.
-- `CONDITION` steps are a reserved marker for V1 (always pass through) — no conditional-branching
-  expression language is implemented.
-- A process crash between an execution being claimed (`PROCESSING`) and its next state being
-  persisted leaves that row stuck, requiring manual recovery — no automated "stuck processing"
-  sweep exists in V1.
-- Customer 360 does not yet embed a customer's full conversation/appointment history directly (no
-  `customerId` column exists on `Conversation`/`Appointment`) — leads and journey executions are
-  shown; conversations/appointments are a documented next-phase enhancement.
+  real-time streaming pipeline has no equivalent single choke point yet. (Still true as of Phase
+  Q1 — see that section's own limitations.)
 - The generic lead intake's `metadata` field is accepted by the request shape but not yet
   persisted anywhere beyond being folded into the lead's `source` text.
+- ~~`CONDITION` steps are a reserved marker for V1 (always pass through)~~ — superseded by Phase
+  Q1's real condition branching (a `conditionField == null` step still passes through, for
+  backward compatibility with every journey created before that phase).
+- ~~A process crash between an execution being claimed and its next state being persisted leaves
+  that row stuck, requiring manual recovery~~ — superseded by Phase Q1's scheduler recovery sweep.
+- ~~Customer 360 does not yet embed a customer's full conversation/appointment history~~ —
+  superseded by Phase Q1's unified activity timeline.
+
+## Journey Intelligence Upgrade (Phase Q1)
+
+An incremental upgrade to the Customer 360 + Journey Automation system above — adds exactly three
+capabilities on top of that already-shipped foundation, with **zero new architectural components**
+(no second Journey Engine, no second scheduler, no second channel resolver, no second customer
+identity system). `JourneyExecutionRunner` remains the sole execution engine; every existing
+journey keeps behaving byte-for-byte the same unless it explicitly opts into the new fields.
+
+### 1. Real condition branching
+
+A `CONDITION` step can now genuinely branch true/false instead of always passing through. The
+branch condition is a small, closed, whitelisted DSL — a `ConditionField` (18 values: customer
+channel/opt-out/has-WhatsApp/has-phone/has-Instagram, lead status, journey stage/attempt count,
+appointment status/scheduled time, last-interaction channel/direction/time, customer's
+last-response time, current-time-within-business-hours, a specific channel's availability, and
+whether the customer has replied), a `ConditionOperator` (12 values: equals, not-equals, greater/
+less-than[-or-equal], is-true/false, is-present/not-present, in/not-in), and a plain string value —
+**never** a general programming language, a raw expression, JSON, or anything the LLM can see or
+influence.
+
+- `ConditionContextBuilder` resolves every field from already-trusted backend records (the
+  customer's own resolved identities, the linked Lead/Appointment, the execution's own fields, the
+  same `GuardrailPolicyResolver`/`ChannelEntitlementResolver` every outbound action already uses) —
+  never from message content, LLM output, or anything the customer typed.
+- `ConditionEvaluator` is a pure, in-memory, no-I/O function of `(field, operator, value, context)`
+  → boolean. Missing data is a deliberate, documented convention: every operator except
+  `IS_PRESENT`/`IS_NOT_PRESENT` evaluates to `false` when the field's value is unknown — a
+  condition step can never accidentally take its "true" branch off the back of missing data.
+- A durable trace of every evaluation is written to `journey_condition_evaluations` (field,
+  operator, result, which step it jumped to) plus a plain log line — read via
+  `GET .../journeys/executions/{id}/condition-evaluations`.
+- **Branch targets are indices, not ids.** Since `CustomerJourneyService.saveSteps` assigns a
+  brand-new id to every step on every save, the API references `onTrueStepIndex`/
+  `onFalseStepIndex` — 0-based positions within the SAME request's `steps` array — resolved to real
+  ids via a two-pass save (generate every id first, then build/persist each step). The response
+  echoes both the resolved ids and the recomputed indices, so the frontend editor can reload a
+  journey and re-populate the builder.
+- **Validated at save time, never at execution time**: a condition field without an operator, an
+  operator that needs a value without one, a branch index out of range or pointing at itself, a
+  `CHANNEL_AVAILABLE` condition naming an unparseable channel — all rejected by
+  `CustomerJourneyService#validateSteps` before the journey is ever persisted, let alone executed.
+- **Interaction with customer-response cancellation**: a genuine reply normally hard-completes a
+  `PENDING` execution immediately (see the section above) — which would make a `CUSTOMER_REPLIED`
+  condition step impossible to ever observe as `true`. `JourneyResponseListener` checks the
+  execution's frozen step snapshot for a `CUSTOMER_REPLIED`-conditioned step; if one exists, the
+  reply is recorded (`lastCustomerReplyAt`) and the execution stays `PENDING` instead of
+  completing, so the next scheduler tick can evaluate the condition normally. Every other execution
+  keeps the exact original hard-cancellation behavior, unchanged.
+
+### 2. Complete Customer 360 timeline
+
+`Conversation` and `Appointment` gained a nullable `customerId` (backfilled once, in `V32`, ONLY
+from an already-trusted relationship this application itself established — a Lead's own
+`customerId`, an Appointment's own `conversationId` — never guessed from name/phone/email text),
+and are now resolved going forward: `WhatsAppChatService`/`InstagramChatService` resolve it at
+conversation-creation time via the existing `CustomerIdentityService`; `AppointmentService`
+derives it from the conversation's own resolved customer at booking time. Both fail open (never
+block the real domain write if resolution comes back empty).
+
+`GET /api/organizations/{id}/customers/{customerId}/timeline?page&size` merges Conversation, Lead,
+Appointment, and JourneyExecution activity for one customer into a single, paginated,
+`occurredAt`-DESC-sorted list. Implemented as a Java-side merge of four bounded,
+customer-scoped queries rather than a SQL `UNION ALL` — `OutcomeEvent` has no direct `customerId`
+column (only a polymorphic join through Lead/Appointment depending on `sourceType`), which was
+judged too complex to add safely within this phase; `CALL` (`VoiceSession`) and CRM/approval/
+channel-change events are the same kind of documented V1 gap (see limitations below).
+
+### 3. Smart next-best-channel selection
+
+A `SEND_MESSAGE` step can be set to `channelSelectionMode: SMART` (vs. the default `FIXED`, which
+keeps Phase Q's exact original first-eligible-wins behavior unchanged). In `SMART` mode,
+`JourneyExecutionRunner` evaluates every candidate channel through the SAME
+`ChannelEntitlementResolver` (no short-circuit), collects only the ones already marked
+`AVAILABLE`, and hands ONLY those to `SmartChannelSelector` to rank — **this is structural, not a
+score comparison**: an ineligible channel is never even visible to the selector, so no scoring
+formula can ever make it win.
+
+Deterministic, configuration-driven weighted scoring (`app.journey.smart-channel.weights.*` in
+`application.yaml` — never hardcoded business numbers in Java):
+
+```
+score = sourceChannelMatch + customerPreferenceMatch + responseRate*weight + recency*weight + actionFit
+```
+
+- **Response history**: `CustomerChannelIdentity` gained simple `messagesSent`/`repliesReceived`/
+  `lastMessageSentAt`/`lastReplyAt` counters (not a heavy interaction-log table). `messagesSent ==
+  0` is treated as UNKNOWN and contributes zero — never coerced into a punishing "0% response
+  rate." Counters are updated by `JourneyExecutionRunner` (on a successful dispatch, both `FIXED`
+  and `SMART`) and `JourneyResponseListener`/`CustomerIdentityService` (on every inbound reply on
+  that identity, regardless of whether a journey happens to be running).
+- **Customer preference**: a new nullable `Customer.preferredChannel` boosts ranking among
+  already-eligible candidates only — it can never override entitlement/consent, since the selector
+  never sees an ineligible channel in the first place.
+- **Action-type fit**: an optional `JourneyStep.actionHint` (`URGENT`→Voice, `VISUAL`→Instagram,
+  `REMINDER`→WhatsApp) is a minor scoring bonus, never a hard requirement.
+- **Cost-aware scoring is explicitly out of scope for V1** — this codebase has no reliable
+  per-channel cost data source to weight against. An honest, documented limitation rather than a
+  fabricated cost model.
+- The winning channel's human-readable reasoning (e.g. "INSTAGRAM selected (score 8.5): source
+  channel + 80% response rate; next best was WHATSAPP (score 0.5)") is persisted on
+  `JourneyActionAttempt.selectionReason` and shown on the Journey Execution detail page.
+
+### Scheduler recovery
+
+`JourneyExecution` gained `processingStartedAt`, set atomically by the same `claimDue` UPDATE that
+already claims a due execution. `JourneyScheduler` (the SAME bean, no second scheduler) runs a
+recovery pass every poll interval: any row stuck in `PROCESSING` longer than
+`app.journey.processing-timeout-minutes` (default 30) — almost certainly a crashed worker — is
+marked `FAILED` with `endedReason = "PROCESSING_TIMEOUT_MANUAL_REVIEW"`. **Deliberately never
+auto-retried**: whether the crashed worker's outbound action actually went out is genuinely
+unknown, and blindly retrying risks a double-send.
+
+### APIs
+
+`GET /api/organizations/{id}/customers/{customerId}/timeline?page&size`,
+`GET /api/organizations/{id}/journeys/executions/{executionId}/condition-evaluations`. Every
+existing journey/customer endpoint is otherwise unchanged in shape (only additive fields on
+`JourneyStepInput`/`JourneyStepResponse`/`JourneyActionAttemptResponse`).
+
+### Frontend
+
+The Journey Builder's step editor gained a business-friendly IF/THEN/ELSE condition builder
+(dropdowns over the closed field/operator whitelist, branch targets selected by step number — no
+raw JSON/JSONPath ever shown) and a Fixed/Smart channel-selection toggle (Smart mode shows an
+allowed-channels checkbox set and a message-type hint instead of a single preferred-channel
+dropdown). The Journey Execution detail page gained a "smart selection reasoning" column on the
+channel-selection-history table and a new condition-evaluation trace table. The Customer 360 page
+gained a paginated "Activity timeline" card merging conversations, leads, appointments, and
+journey executions.
+
+### Database
+
+New migration `V32__journey_intelligence_upgrade.sql` — purely additive: nullable condition/
+branch/channel-mode/action-hint columns on `journey_steps`, a nullable `customer_id` on
+`conversations`/`appointments` (with a one-time, trusted-relationship-only backfill), nullable
+`preferred_channel` on `customers`, response-history counters on `customer_channel_identities`, a
+nullable `processing_started_at` on `journey_executions`, a nullable `selection_reason` on
+`journey_action_attempts`, and one new table (`journey_condition_evaluations`). V1–V31 are never
+modified.
+
+### Known V1 limitations (documented honestly)
+
+- Voice inbound customer-reply cancellation is still not wired — see the Phase Q section above;
+  unchanged by this phase.
+- The Customer 360 timeline does not include `CALL` (`VoiceSession`) activity or CRM/approval/
+  channel-change events — `VoiceSession` has no `customerId` column, and those events would need a
+  polymorphic join through Lead/Appointment; both judged too complex to add safely in this phase.
+- Cost-aware scoring is not implemented in `SmartChannelSelector` — no reliable per-channel cost
+  data source exists in this codebase yet.
+- Relative datetime comparisons (e.g. "more than 2 days from now") are not supported by
+  `ConditionEvaluator`'s datetime operators — only absolute ISO-8601 literals.
+- ~~The Phase L evaluation-harness extension (dry-run journey test cases) was not implemented in
+  this phase~~ — superseded by Phase Q1.1's Journey Evaluation Harness, below.
+
+## Journey Evaluation Harness (Phase Q1.1)
+
+Extends the existing Phase L evaluation platform (`Dataset → Cases → Runner → Real Agent Runtime
+→ Scorer → PASS/FAIL → Trace`) so a journey scenario can be evaluated through the REAL Journey
+Engine in safe dry-run mode — **no second evaluation engine, no second dry-run mechanism, no
+redesign of the Journey Engine.** `EvaluationRunner` remains the sole entry point; `EvaluationCase`/
+`EvaluationRun`/`EvaluationResult`/`EvaluationScorer` remain the sole model.
+
+**Journey evaluations never perform a real WhatsApp send, Instagram send, voice call, email,
+calendar booking, or CRM mutation — proven against the REAL Spring-wired `WhatsAppProvider`/
+`InstagramProvider`/`OutboundCallService` beans in automated tests (never a mock of the journey
+engine itself), not merely assumed.**
+
+### Case model
+
+`EvaluationCase.caseType` (`CHAT` — the untouched Phase L default — or `JOURNEY`) selects which
+path `EvaluationRunner` sends the case through. A `JOURNEY` case adds a small set of typed,
+optional fields — never a raw JSON blob — covering setup (`journeyId`, `triggerType`,
+`testCustomerId` to reuse an already-prepared evaluation customer, `simulateCustomerReply`,
+`maxJourneySteps`) and assertions (`expectedJourneyStarted`, `expectedJourneyStatus`,
+`expectedStage`, `expectedStepOrder`, `expectedSelectedChannel`, `expectedConditionResult`,
+`expectedSkippedReason`, `expectedNextStepOrder`, `expectedJourneyOutcome`).
+
+### Execution: `JourneyEvaluationExecutor`
+
+A focused delegate `EvaluationRunner` calls for `JOURNEY` cases — mirrors `JourneyActionExecutor`'s
+role exactly (a helper, not a second engine):
+
+1. **Setup** — a fresh, isolated `Customer` (WhatsApp + Voice identities, zero response history)
+   scoped to the dataset's own organization, unless `testCustomerId` reuses an already-prepared one.
+2. **Trigger** — fires the REAL `JourneyTriggerService#onTrustedEvent`, exactly like `LeadService`/
+   `AppointmentService` already do in production, with one addition: `isEvaluation=true`, set
+   atomically in the same write that creates the `JourneyExecution` row (see Safety below).
+3. **Drive forward** — reuses `JourneyExecutionRepository#claimEvaluationDue` +
+   `JourneyExecutionRunner#process(id, dryRun=true)` in a loop, mirroring `JourneyScheduler`'s own
+   claim-then-process pattern synchronously. Stops at a terminal status, `maxJourneySteps`
+   iterations, or a `WAIT` step correctly not yet due (a real, assertable state, never
+   force-advanced).
+4. **Score** — `EvaluationScorer#scoreJourney` checks every declared assertion against the REAL
+   `JourneyExecution`/`JourneyActionAttempt`/`JourneyConditionEvaluation` rows the run produced —
+   deterministic, no LLM judge, every failure collected (never short-circuited).
+
+Condition branching, channel entitlement, and smart-channel selection are evaluated through the
+exact same `ConditionEvaluator`/`ChannelEntitlementResolver`/`SmartChannelSelector` production
+code — an evaluation case proves the real decision, never a simulated one.
+
+### Dry-run safety — extending the existing mechanism, not inventing a new one
+
+`ChatService#sendMessage(..., dryRun)` already simulated every tool's real side effect for Phase L.
+Journey evaluation needed one more piece: a channel adapter's own outbound push happens OUTSIDE
+`AgentRuntime`/tools entirely, so `ChatService`'s dry-run flag alone doesn't cover it.
+`WhatsAppChatService`/`InstagramChatService#handleInboundMessage` gained a `dryRun` overload
+(existing 4-arg callers unchanged) that threads it into `ChatService` as before AND skips
+`WhatsAppOutboundDispatcher`/`InstagramOutboundDispatcher` entirely when `true`.
+`JourneyActionExecutor#executeMakeCall` in dry-run mode never calls
+`OutboundCallService#scheduleSystemTriggered` AT ALL — not even to write a flagged row — since a
+real `OutboundCallSchedule` row would eventually be picked up and dialed for real by the
+unmodified `OutboundCallScheduler`.
+
+**A safety gap found via manual E2E, now fixed:** a `JourneyExecution` an evaluation creates is a
+REAL, committed row in the same table the production `JourneyScheduler` polls every
+`app.journey.scheduler.poll-interval-seconds`. The real scheduler could win a claim race against
+the evaluation harness's own dry-run-aware claim and process an evaluation execution for REAL
+(non-dry-run) — automated `@Transactional` tests never surfaced this because the row is invisible
+to the scheduler's separate connection until the test's (never-committed) transaction would
+commit. Fixed with a new `journey_executions.is_evaluation` column, set atomically at creation
+time: `claimDue` (the real scheduler's claim) now structurally excludes it; a new
+`claimEvaluationDue` requires it. Neither claim path can ever touch the other's rows.
+
+### Replay
+
+`POST .../evaluations/runs/{runId}/results/{resultId}/replay` re-executes ONE case (never the
+whole dataset) through the exact same dry-run path, producing a brand-new, independently-scored
+`EvaluationResult` under a brand-new `EvaluationRun` of size 1 — the original run/result is never
+mutated. Works for both case types.
+
+### Trace / outcome linkage
+
+`EvaluationResult.journeyExecutionId` (alongside the existing `traceId`, used by `CHAT` cases)
+links a `JOURNEY` case's result straight to the real Journey Execution detail page — the
+condition/trigger machinery itself produces no `AgentTrace` (see `JourneyExecutionRunner`'s own
+Javadoc on why a second trace hierarchy was never built for it); a `SEND_MESSAGE` step's own
+dispatch does produce a real trace via `ChatService`, but per-step trace linkage is out of scope
+for V1.
+
+### APIs
+
+`POST .../evaluations/datasets/{id}/cases` accepts every field above (all optional/nullable,
+`caseType` defaults to `CHAT`) — no new endpoint just because a case is a journey.
+`POST .../evaluations/runs/{runId}/results/{resultId}/replay` is the one new endpoint (section 18).
+
+### Frontend
+
+The existing Evaluation Lab's case form gained a Chat/Journey type toggle; Journey mode shows
+journey/trigger selects and a handful of expectation fields instead of the chat-specific ones. The
+results table shows a "View journey" link (alongside the existing "View trace" link) and a
+"Replay" button. No second Evaluation Lab.
+
+### Database
+
+New migrations `V33__journey_evaluation_harness.sql` (additive columns on `evaluation_cases`/
+`evaluation_results`) and `V34__journey_evaluation_execution_isolation.sql` (the `is_evaluation`
+safety column above). V1–V32 are never modified.
+
+### Known V1 limitations (documented honestly)
+
+- `JourneyTriggerService`'s per-organization/per-journey active-execution ceilings
+  (`countByOrganizationIdAndStatusIn`/`countByJourneyIdAndStatusIn`) count evaluation executions
+  toward the same limits as production ones — not separated out. Low real risk in practice since
+  evaluation executions are driven synchronously to completion (they don't linger as "active"),
+  but a heavy evaluation workload could in principle compete with production journey capacity.
+- No relative datetime literals, no cost-aware scoring, no CRM/approval/channel-change timeline
+  events — all inherited, unchanged limitations from Phase Q1 above.
+- A `SEND_MESSAGE` step's real chat turn (memory/RAG/tools/LLM) still requires a working LLM
+  provider to complete successfully in a genuinely realistic way; only `ChatService`'s existing
+  `dryRun` flag protects against real tool side effects during that turn, exactly as it already
+  did for Phase L's `CHAT` cases.
+
+## Client UI + Admin UI Separation (Phase R1)
+
+> **Superseded in part by Phase R1.1** (see the section below): as of R1.1, which UI mode a user
+> gets is decided purely by the new, separate `platformRole` (`ADMIN`/`CLIENT`) field — **not** by
+> `ORGANIZATION_MANAGE` as described in "Who gets which mode" / "How a mode is resolved" below, and
+> the mode switcher those sections describe **has been removed entirely**. Everything else in this
+> section (navigation relabeling, terminology, route-hiding mechanics, per-page changes) is still
+> accurate as the shape of the Client/Admin UI split; only *who is assigned which mode, and whether
+> a user can switch* changed. Read this section for the UI split's shape, and Phase R1.1 for how
+> mode assignment actually works today.
+
+The same dashboard application now serves two role/permission-aware experiences from the exact
+same routes, auth, and backend APIs: a simplified **Client UI** for day-to-day business use, and
+the full **Admin UI** for configuration/engineering work. This is presentation-layer separation
+only — same JWT/session behavior, same organization membership, same tenant isolation, same
+`OrganizationMembershipService.requirePermission` authorization model as every other phase. The
+frontend is never the security boundary: every capability this phase hides or shows is re-checked
+independently by the backend regardless of which UI mode is active.
+
+### Who gets which mode *(historical — see Phase R1.1)*
+
+Admin UI eligibility was originally defined by one real permission, **`ORGANIZATION_MANAGE`** — not
+by the role name `"ADMIN"`. A user with that permission defaulted to Admin UI and could switch to
+Client UI (and back) via a mode switcher in the sidebar, shown only to users eligible for both. As
+of Phase R1.1, this entire model is gone: there is no switcher, and `ORGANIZATION_MANAGE` no longer
+has any bearing on UI mode at all — see "Platform Roles + Admin-Controlled Client Onboarding
+(Phase R1.1)" below for the current, permanent model.
+
+### How a mode is resolved *(historical — see Phase R1.1)*
+
+Originally backed by a new, minimal, read-only endpoint — `GET
+/api/organizations/{organizationId}/members/me` — which returned the caller's own organization role
+and resolved permission-code list. That endpoint still exists and is still used (for organization-
+scoped `roleName`/`permissions`/`hasPermission`, which remain genuinely necessary for in-organization
+authorization decisions — e.g. whether a Team member can assign the OWNER role to someone else) —
+but it is **no longer what decides UI mode**. `UiModeContext.mode` is now derived purely from
+`platformRole`, sourced from `GET /api/auth/me` (see Phase R1.1 below), which is a global,
+per-user, not-per-organization value.
+
+`UiModeContext` (`frontend/src/context/UiModeContext.tsx`) still calls `.../members/me` once per
+organization (mounted in `DashboardLayout` above both `Sidebar` and the routed page content), and
+still re-resolves it automatically whenever the route's `:organizationId` changes — but that call
+now only ever affects `roleName`/`permissions`/`hasPermission`, never `mode`.
+
+### Navigation
+
+`Sidebar` shows a simplified, relabeled Client surface (Agents → "AI Employees", Knowledge Bases →
+"Business Knowledge", Journeys → "Follow-ups & Automations", Analytics → "Results", Traces →
+"Activity", Approvals → "Pending Actions") pointing at the exact same routes as Admin — only the
+label changes, never the route or the underlying API. Evaluations and raw Usage are omitted from
+Client nav entirely (an engineering/billing-ops concern with no Client-relevant action). Admin UI
+is the full, unchanged surface, just grouped into sections (Build/Operate/Engineering/Business) for
+scannability. There is no dedicated Leads or Appointments page in this product yet (see "Known
+limitations" below), so the Client nav's Work group covers AI Employees, Business Knowledge,
+Customers, Conversations, Calls, and Pending Actions — everything that currently exists.
+
+### Route protection
+
+Two independent frontend-only guards, layered on top of the backend's own authorization (which is
+what actually enforces everything — see "Security" below):
+
+- **`RequirePermission`** blocks a route when the caller lacks a specific permission that genuinely
+  differs between roles: `/agents/new` (`AGENT_MANAGE`) and `/journeys/new` / `/journeys/:journeyId`
+  (`JOURNEY_MANAGE`) — the two `*_MANAGE`-gated create/edit surfaces with no read-only counterpart.
+  Redirects to the organization overview.
+- **`RequireAdminMode`** blocks `/traces*` and `/evaluations*` whenever the CURRENT UI MODE is
+  Client, regardless of permission — necessary because `TRACE_VIEW`/`EVALUATION_VIEW` are granted
+  to every system role including VIEWER, so a permission check alone would never hide these
+  engineering surfaces from Client mode. This is still purely a presentation decision: a direct API
+  call to `GET /api/organizations/{id}/traces` or `/evaluations` succeeds exactly as it always has,
+  gated only by the real `TRACE_VIEW`/`EVALUATION_VIEW` permission the backend independently checks.
+  As of Phase R1.1, "the current UI mode" here means `platformRole`, not `ORGANIZATION_MANAGE` — a
+  CLIENT who owns their organization (and thus holds every organization permission, including
+  `TRACE_VIEW`) is still blocked, same as before, just for a different underlying reason.
+- **`RequirePlatformAdmin`** (Phase R1.1) blocks the entire `/admin/clients*` route tree from
+  anyone whose `platformRole` isn't `ADMIN`, redirecting to `/`. Same "frontend is not the boundary"
+  caveat applies: every `/api/admin/clients/**` call independently re-checks `platformRole == ADMIN`
+  server-side in `ClientOnboardingService`.
+
+Both guards render nothing while the caller's permission/mode is still loading (never a flash of
+content the user may not be allowed to see), and both are exercised by direct-URL-style tests
+(`RequirePermission.test.tsx`, `RequireAdminMode.test.tsx`).
+
+### Plan-aware navigation
+
+`BillingResponse` was extended with `whatsappEnabled`/`instagramEnabled`/`voiceEnabled`/
+`journeyAutomationEnabled` — data that already existed in `PlanLimits` server-side but was never
+surfaced in the response DTO. `Sidebar` and `ClientChannelsTab` both read it (reusing the existing
+`GET .../billing` endpoint, no new endpoint, no migration) to show "Not included in your plan"
+instead of either hiding the capability outright or pretending it's available: Client-mode "Calls"
+renders as an inert row with that label instead of a link when the plan lacks Voice, and
+`ClientChannelsTab` shows the same treatment per-channel. The underlying connect/schedule
+endpoints were already independently plan-gated server-side (`PlanLimitService.requireCapability`)
+before this phase; this only makes that fact visible in the UI instead of letting a user discover
+it via a failed request.
+
+### Settings tabs
+
+`OrganizationSettingsPage`: Client mode shows General / Team / **Channels** / Billing; Quota,
+Integrations, and Guardrails (engineering/config concerns) stay Admin-only tabs. This hides tabs,
+not capability — read access inside the hidden tabs was already open to any active member before
+this phase (e.g. every `*ConnectionService.getStatus`), and write controls were already gated on
+`ORGANIZATION_MANAGE` via the pre-existing `canManage` flag, which this phase also refactored off a
+fragile `currentUserRole === 'OWNER' || 'ADMIN'` string check onto the same permission-based
+`UiModeContext` mechanism everything else in this phase uses. The new **Channels** tab
+(`ClientChannelsTab`) gives Client mode a business-friendly view: WhatsApp/Instagram/Voice/
+Calendar/CRM status as Connected / Not connected / Not included in your plan, with a
+"Connect"/"Manage" action (shown only to `ORGANIZATION_MANAGE` holders). As of Phase R1.1, "Manage"
+expands the real, unmodified `*IntegrationTab` OAuth form **inline within the Client UI itself**
+rather than switching to Admin mode — there is no longer an Admin mode for a CLIENT to switch to
+(the mode switcher was removed), and a CLIENT who owns their own organization must still be able to
+connect their own channels. This reuses the exact same integration components/OAuth flows Admin
+mode uses, 100% unchanged; only where they render changed.
+
+### Add Member
+
+The Team tab's member list had no working way to add someone: `AddMemberRequest` has always
+required the target's numeric platform user id, which an inviting admin has no way to discover
+from an email address, and no roles-listing endpoint existed anywhere in this API, so the role
+picker could only offer roles it happened to already see in use in that organization (useless for
+a brand-new org inviting its first MEMBER or VIEWER). Two small, additive endpoints close this —
+`GET /api/organizations/{id}/roles` (any active member; the four seeded system roles, needed
+because their UUIDs were otherwise only discoverable via an existing member who already held one)
+and `GET /api/organizations/{id}/members/lookup?email=...` (gated on `MEMBER_MANAGE`, the same
+permission `addMember` itself requires; resolves an email to the numeric id via the already-existing
+`UserRepository.findByEmail`) — neither is a new authentication system: no tokens, no invitation
+email, no public registration path. "Add member" now asks for an email and a role (OWNER hidden
+from the picker unless the caller holds `ORGANIZATION_DELETE`, mirroring the same escalation rule
+`OrganizationService` already enforced server-side), looks the email up, then calls the existing
+`addMember` with the resolved id. A 404 from the lookup step shows "No account found with that
+email address. Ask them to create an account first, then try again." rather than the backend's
+generic not-found message — the person being invited must already have registered.
+
+### Dashboard, Agent UI, Conversations, Calls, Journeys, Knowledge
+
+- **`DashboardOverviewPage`**: Client mode relabels "Agents" → "AI Employees", hides the raw slug
+  and the raw monthly request/token quota stat cards (an engineering/billing-ops concern) rather
+  than fabricating a business-metric replacement no backend data currently supports.
+- **`AgentListPage`**: Client mode hides the raw Provider/Model columns; "AI Employees" framing.
+- **`AgentDetailPage`**: Client tabs are Overview, Knowledge, Actions (Tools), Safety (Guardrails),
+  Performance (Usage), Activity (Conversations) — Configuration (raw system prompt/temperature),
+  Model Routing, Memory, and Widget stay Admin-only. Overview hides Provider/Model/Max
+  tokens/Model routing mode, showing only "AI model: Automatic/Fixed" per this phase's explicit
+  instruction. `AgentToolsTab` (relabeled "Actions") already used business-friendly display names
+  (`displayName`/`category`/`riskLevel`) with no raw tool schema or class name exposure; the one
+  real gap — a raw-JSON configuration fallback for any tool without a purpose-built form — is now
+  hidden in Client mode, leaving only the one tool (`check_availability`) with an already
+  business-friendly (timezone/hours/days) configuration form. `AgentGuardrailsTab` (relabeled
+  "Safety") needed no changes at all: it was already plain-language ("Redact automatically",
+  "Require human approval before ANY tool runs") with zero policy-engine internals.
+- **`ConversationsTable`/`ConversationListPage`/`ConversationDetailPage`**: `ConversationSummaryResponse`/
+  `ConversationDetailResponse` were extended with `channel` and `customerId` — both already existed
+  on the `Conversation` entity, just never surfaced. Client mode now shows Channel + a "View
+  customer" link (or "Website visitor" for an anonymous WEB visitor) instead of a raw conversation
+  UUID, and resolves the Agent column to a name instead of a raw id.
+- **`VoiceSessionsTable`/`CallsListPage`**: Client mode adds Agent (by name) and Outcome columns —
+  both already existed in `VoiceSessionResponse`, just unrendered — and drops the more technical
+  "Experience" (real-time vs. standard call architecture) column.
+- **`JourneysListPage`**: already business-readable (name, trigger, step count, status) — no
+  changes needed.
+- **`JourneyExecutionsPage`**: Client mode hides the "Next run" (scheduler) column.
+- **`JourneyExecutionDetailPage`**: Client mode hides "Next run"/"Expires" (scheduler internals)
+  and the entire "Condition evaluations" table (raw condition-DSL field/operator/value — Phase Q1's
+  condition system) and simplifies "Channel selection history" to Channel/Outcome/When, dropping
+  Decision/Why/Fallback-tried/Smart-selection-reasoning (real-time channel-selection processing
+  detail). Admin mode is entirely unchanged.
+- **`KnowledgeBaseListPage`/`KnowledgeBaseDetailPage`**: relabeled "Business Knowledge" in Client
+  mode; the list page needed no other changes (already just name/description/date). The detail
+  page hides the "Chunks" column (an embedding-adjacent internal) and replaces a failed document's
+  raw `processingError` message with a generic "This document needs attention." in Client mode,
+  matching this phase's own good/bad error-message example.
+
+### Already safe by design (no changes needed)
+
+`ApprovalsListPage`, `CustomerProfilePage`, `AnalyticsPage`, and `BillingTab` were all reviewed
+against this phase's "hide provider internals / policy internals / raw tool arguments / raw plan
+enum names / raw Stripe ids" requirements and already met the bar, by design, from the phases that
+built them: `ApprovalSummaryResponse` deliberately omits raw tool arguments in favor of a
+pre-sanitized `argumentsSummary` (see "Human Approval integration" above); Customer 360 was built
+as "aggregated, never a raw conversation dump"; Outcome Analytics already reports business metrics
+(conversations, qualified leads, appointments, AI cost, funnel) with no raw LLM routing detail;
+`BillingTab` already maps every `BillingPlan`/`SubscriptionStatus` enum through a label table
+(`FREE` → "Free", never shown raw) and never renders a Stripe id — `portalUrl`/`checkoutUrl` are
+only ever used as redirect targets. All five `*ConnectionResponse` DTOs (WhatsApp/Instagram/
+Voice/Calendar/CRM) already carry an explicit "never carries an access token" Javadoc contract from
+the phases that introduced them. No page-content changes were needed anywhere in this list.
+
+### Terminology
+
+| Backend/Admin term | Client-mode label |
+|---|---|
+| Agents | AI Employees |
+| Knowledge Bases | Business Knowledge |
+| Tools | Actions |
+| Guardrails | Safety |
+| Journeys | Follow-ups & Automations |
+| Analytics | Results |
+| Traces | Activity (blocked outright, see Route protection) |
+| Evaluations | *(hidden entirely)* |
+| Model Routing | *(hidden; Overview shows only "AI model: Automatic/Fixed")* |
+| Approvals | Pending Actions |
+| Conversations (agent tab) | Activity |
+| Usage (agent tab) | Performance |
+
+Every substitution is UI-layer only (a rendered label) — no backend field, DTO property, enum
+value, or API path was ever renamed.
+
+### Empty, error, and loading states
+
+Existing empty states across Approvals, Customers, Knowledge Bases, and Conversations were already
+actionable and non-technical ("Customers appear here once a lead is captured on any connected
+channel", "No approvals — nothing is waiting for review right now") — reused unchanged. New
+Client-mode-aware empty/description copy was added to `AgentListPage`, `DashboardOverviewPage`, and
+`ConversationListPage`. Error messages already flow through the app-wide `toFriendlyError` utility,
+which was already extracting only the backend's own safe message/field errors, never a stack trace
+or exception class name — confirmed unaffected by this phase's changes. `KnowledgeBaseDetailPage`
+was the one place a raw backend error string (`processingError`, a document-parsing failure detail)
+reached the DOM directly; Client mode now shows "This document needs attention." instead. Every new
+async section (`ClientChannelsTab`, the extended tables) reuses the existing `useAsync`/
+`AsyncBoundary` loading-state pattern — no bespoke spinners, no blank screens.
+
+### Organization switching
+
+`UiModeContext` is mounted in `DashboardLayout` keyed by the resolved `organizationId` (route param,
+falling back to the user's first organization on the org-less `/organizations` list route, mirroring
+`Sidebar`'s own existing fallback) and re-fetches `GET .../members/me` whenever that id changes —
+proven by `UiModeContext.test.tsx`'s org-switch test. As of Phase R1.1, an organization switch
+re-resolves `roleName`/`permissions`/`canAccessAdmin` (organization-scoped, and genuinely different
+per organization) but **never** `mode` — `mode` is `platformRole`-derived and fixed for the whole
+session regardless of which organization is active; this is the same test file's key regression
+case (a CLIENT who is OWNER of one organization and VIEWER of another is in Client mode for both).
+`Sidebar`'s billing fetch (for plan-aware nav) is independently keyed on the same id, so it never
+shows a previous organization's plan capabilities either.
+
+### Known limitations (documented honestly)
+
+- **No standalone Leads or Appointments page exists in this product** — Client nav's Work group
+  covers every page that does exist (AI Employees, Business Knowledge, Customers, Conversations,
+  Calls, Pending Actions); building new Leads/Appointments list pages would be new frontend surface
+  area beyond this phase's "navigation, access, grouping, mode separation" scope, not a
+  simplification of an existing page.
+- **`JourneysListPage` links a journey's name to `JourneyFormPage`**, the same component used for
+  both create and edit — there is no separate read-only "view this journey's definition" page in
+  this product. Since that route is gated on `JOURNEY_MANAGE`, a Client-mode user with only
+  `JOURNEY_VIEW` (e.g. a `MEMBER`) sees journeys listed but cannot open one to inspect its steps —
+  an accurate reflection of a real gap in the underlying product.
+- **`/calls`'s "Schedule a call" form is not route-blocked when the plan lacks Voice** — `Sidebar`
+  and `ClientChannelsTab` both surface "Not included in your plan" prominently before a user would
+  reach it, and the underlying `voiceApi.callNow`/`scheduleCall` calls are independently rejected
+  server-side by the pre-existing `PlanLimitService.requireCapability(VOICE)` check either way, but
+  the route itself renders regardless of plan (matching the pre-existing Admin `VoiceIntegrationTab`,
+  which has the same characteristic and was out of scope to change).
+- **`/usage` has no route guard** — it is absent from Client nav but not blocked by direct URL,
+  unlike Traces/Evaluations. Judged lower-risk (the same quota numbers already shown, in less
+  detail, on the Admin Overview) and was not named as a required block in this phase's spec.
+- **`PlanCatalogEntry`/`PlanCatalogEntryResponse`** (the plan-comparison table in `BillingTab`)
+  were deliberately left unextended with the four new capability flags — only the per-organization
+  `BillingResponse` needed them for plan-aware navigation; extending the catalog too was out of
+  scope for this phase.
+- **No interactive manual browser verification was performed** — no browser-automation tool is
+  available in this environment. The verification in this phase is real component/integration-level
+  testing (rendering the actual page components with real child components and asserting on their
+  output), not a substitute for clicking through a live browser session.
+
+## Platform Roles + Admin-Controlled Client Onboarding (Phase R1.1)
+
+Phase R1's `ORGANIZATION_MANAGE`-based mode resolution (above) was explicitly a stopgap, not the
+final product model: it let a business's own OWNER end up in "Admin mode" for their own
+organization, which is backwards — a client business should never see engineering/platform
+internals, no matter how much control they have over their own org. This phase replaces mode
+resolution with a permanent, minimal, server-authoritative model with exactly two platform-level
+experiences, and adds the onboarding flow that gets a real client into one of them.
+
+### `PlatformRole`: the only thing that decides UI mode
+
+`PlatformRole` (`com.aiagent.platform.auth.PlatformRole`) is a two-value enum: `ADMIN` (the
+platform owner/implementation team — full configuration access, manages client onboarding) or
+`CLIENT` (a business customer — sees only the business-facing UI). It lives on `User` as a plain,
+server-set column (`users.platform_role`, `NOT NULL DEFAULT 'CLIENT'`, added by `V35`), is returned
+to the frontend only via `GET /api/auth/me`, and is never accepted as input on any public endpoint —
+`RegisterRequest` has no `role`/`platformRole` field, so every normal signup is `CLIENT`, full stop.
+
+**This is a completely different concept from organization role/permissions**
+(`OrganizationMembershipService`, `ORGANIZATION_MANAGE`, the `OWNER`/`ADMIN`/`MEMBER`/`VIEWER`
+system roles from earlier phases), which continue to exist unchanged and still govern in-organization
+authorization (who can invite teammates, delete the org, manage billing, etc.). The two are
+deliberately never conflated:
+
+- **Platform role** answers "which product experience does this person get" — decided once, by an
+  ADMIN, at account creation, and readable but never writable by the account holder.
+- **Organization role** answers "what can this person do inside this specific organization" — and a
+  CLIENT can freely be `OWNER` of their own organization (in fact, every onboarded client is) without
+  that making them a platform ADMIN. This is the phase's own key regression case, and is covered by
+  `UiModeContext.test.tsx` and `Sidebar.test.tsx` ("a CLIENT who is OWNER of their own organization
+  still gets client mode").
+
+`AuthenticatedUser.getPlatformRole()`/`.isPlatformAdmin()` read straight through to the underlying
+`User` entity, which `CustomUserDetailsService` reloads fresh from the database on every request (via
+the JWT filter) — a platform-role change takes effect on the caller's very next request, never
+cached in the JWT itself (`PlatformRoleTest`).
+
+### There is no mode switcher, and no mode-choice prompt
+
+The Phase R1 mode switcher has been **removed entirely** — there is no normal dual-mode user.
+`UiModeContext.mode` is now simply `platformRole === 'ADMIN' ? 'admin' : 'client'`: fixed for the
+whole session, identical across every organization the user belongs to, with no `setMode` of any
+kind anywhere in the frontend. After login, `RootRedirect` sends an ADMIN straight to `/admin/clients`
+and a CLIENT straight into their own organization (or the organization list, if they somehow have
+none) — there is no "choose Client or Admin" screen for anyone.
+
+An ADMIN may still open a specific client's organization to work inside it (see "Open Client"
+below), but this is a *navigation* action, not a mode switch — the ADMIN's own `platformRole` never
+changes, and a future "view as client" / impersonation feature (explicitly out of scope for this
+phase) would need to be a separate, audited, temporary, ADMIN-only capability.
+
+### Admin-controlled client onboarding
+
+There is no self-service path to becoming a CLIENT of a *managed* business (a normal `/register`
+signup just creates a `CLIENT` user with no organization, same as before this phase) — onboarding an
+actual client business is always ADMIN-initiated:
+
+1. An ADMIN fills in **Add client** (`/admin/clients`) with just a **business name** and the
+   **client's email** — `CreateClientRequest` deliberately carries no role/platform-role field of
+   any kind, so this path can never create anything but a `CLIENT`.
+2. `ClientOnboardingService.createClient` creates a bare organization shell
+   (`OrganizationService.createOrganizationShell`), refuses the request outright if that email
+   already belongs to a registered user (see "Security notes" below), and creates a
+   `ClientInvitation` — a secure random token (`TokenGenerator`, the same generator password-reset
+   uses), stored **hashed only** (`TokenHasher.sha256`, SHA-256, never the raw token), time-limited
+   (`client-invitation.expiration-minutes`, default 7 days), single-use. The raw token is handed
+   only to `ClientInvitationEmailSender` — never returned by any API response, never logged.
+3. The client opens their invitation email (or, with no SMTP configured — the app still boots fine
+   without one — a local/dev log line, printed by `LoggingClientInvitationEmailSender`,
+   `@Profile("!prod")`), lands on `/accept-invitation?token=...`, and sets **their own** password —
+   `POST /api/auth/invitations/accept` hashes it through the exact same `PasswordEncoder` every other
+   account uses. **The inviting ADMIN never sees or sets this password, at any point.**
+4. Their account activates (`platformRole = CLIENT`, a real `OrganizationMember` row with the
+   organization's `OWNER` role) and they log in directly into the Client Dashboard — no separate
+   activation step, no mode choice.
+
+The full round trip (create → accept → log in → confirm `platformRole == CLIENT` and organization
+`OWNER`) is exercised end-to-end in `ClientOnboardingApiTest`, driving the real controllers/security
+filters/database via Spring MockMvc — the same layer a real HTTP client would hit.
+
+### Security notes
+
+- **Invitation tokens**: random (`TokenGenerator`, URL-safe, high-entropy), hashed at rest, checked
+  for pending state (`consumedAt == null && canceledAt == null && expiresAt.isAfter(now)`) on every
+  acceptance attempt. Expiry, replay (reusing an already-consumed token), and an unknown/garbage
+  token are all rejected with the exact same generic message (`InvalidInvitationTokenException`) —
+  deliberately indistinguishable, so a failed attempt can't be used to probe which failure mode
+  applies. Covered by `ClientInvitationSecurityTest` (expiry, replay-after-consumption, wrong/garbage
+  token, cross-tenant token use, and the never-exposed-via-API property, among others).
+- **An ADMIN can never create another ADMIN through client onboarding** — `CreateClientRequest` has
+  no field for it, and `createClient`/`acceptInvitation` both hardcode `PlatformRole.CLIENT`. There
+  is, by design, **no API of any kind that sets `platformRole` to `ADMIN`** — see "Bootstrapping the
+  first ADMIN" below for the one mechanism that exists.
+- **A CLIENT cannot call any `/api/admin/clients/**` endpoint** — every method on
+  `ClientOnboardingService` re-checks `platformRole == ADMIN` itself
+  (`requirePlatformAdmin`), independent of `OrganizationMembershipService`'s checks, and independent
+  of whether the frontend ever rendered a link to the route. `PlatformAccessDeniedException` → 403.
+- **An already-registered email can't be "reused" via a fresh invitation** — `createClient` and
+  `acceptInvitation` both refuse if `userRepository.existsByEmail(...)` is already true. Without
+  this check, an ADMIN could effectively force a password change on a stranger's existing account
+  simply by inviting their email; a person who already has an account must instead be added to an
+  organization through the pre-existing Team "Add member" (email-lookup) flow, which requires them to
+  already control that email's account.
+- **Team management is unaffected** — adding someone via the existing "Add member" flow only ever
+  assigns an *organization* role; it has no way to touch `platformRole`, and organization `ADMIN` (a
+  role name reused from before this phase existed) is not, and has never been, the same thing as
+  platform `ADMIN`.
+
+### Bootstrapping the first ADMIN
+
+There is deliberately no API endpoint that creates or promotes an ADMIN. The only mechanism is
+`PlatformAdminBootstrapRunner`, an `ApplicationRunner` that reads `app.platform-admin.bootstrap-email`
+(env var `PLATFORM_ADMIN_BOOTSTRAP_EMAIL`, default empty/no-op) at startup and promotes an
+**already-registered** user with that email to `ADMIN` if they aren't already — it never creates a
+user, and does nothing if the variable is unset or no matching user exists yet. To create the very
+first platform ADMIN: register a normal account through `/register` with the intended admin's email,
+set `PLATFORM_ADMIN_BOOTSTRAP_EMAIL` to that email, and restart the app once; the promotion is
+idempotent, so leaving the variable set is harmless on subsequent restarts. This is never exposed in
+any UI and requires deploy-level (environment variable) access, not application-level access.
+
+### Database migration and backfill
+
+`V35__add_platform_role_and_client_invitations.sql` (additive only — V1-V34 untouched, checksums
+unchanged): adds `users.platform_role VARCHAR(20) NOT NULL DEFAULT 'CLIENT'` and a new
+`client_invitations` table (`email`, `organization_id` FK, `role_id` FK, `invited_by_user_id` FK,
+`token_hash` unique, `expires_at`, `consumed_at`, `canceled_at`, `created_at`, indexed on `email` and
+`organization_id`). The `DEFAULT 'CLIENT'` on the new column *is* the backfill strategy — every
+pre-existing user (regardless of their organization role, including existing organization OWNERs)
+becomes `CLIENT` automatically on migration, and the one real platform administrator is promoted
+afterward via the bootstrap mechanism above, never automatically.
+
+### Admin Clients UI
+
+`/admin/clients` (`ClientsListPage`) lists every client organization with its invitation status
+(Invited / Active / Invitation expired / Invitation canceled / No invitation), client email, plan,
+and AI Employee count, plus an **Add client** action. `/admin/clients/:organizationId`
+(`ClientDetailPage`) shows business name, status, client email, plan, AI Employee count, invited-at
+date, and WhatsApp/Instagram/Voice connection status, with **Open Client** / **Configure AI** /
+**Manage billing** actions that navigate the ADMIN's own session into the organization's existing
+routes (`/organizations/:id`, `/organizations/:id/agents`, `/organizations/:id/settings`) — never a
+credential switch or impersonation of any kind. Both pages are gated by `RequirePlatformAdmin`
+(frontend convenience only; the backend is the real boundary, see "Security notes" above).
+
+### Remaining limitations (documented honestly)
+
+- **"Open Client" only works for organizations the ADMIN personally created.** `createClient` adds
+  the creating ADMIN as a real `OrganizationMember` (org-scoped `ADMIN` role) of the new organization
+  specifically so "Open Client" works at all — every organization-scoped route/API in this codebase
+  requires an actual membership row via `OrganizationMembershipService.getActiveMembership`, and this
+  phase deliberately did not modify that foundational, heavily-relied-on method to add a
+  platform-role bypass (judged a smaller, safer change than touching code nearly every endpoint in
+  the app depends on). A second platform ADMIN, or an ADMIN opening a client organization that
+  predates this phase, will not automatically have access to it and needs to be added the same way
+  any team member would be (existing Team "Add member" flow).
+- **`CreateClientRequest` is intentionally smaller than the form sketched in this phase's own
+  spec** — it carries only `businessName` and `email`, not Industry/Contact Name/Plan/channel
+  capability fields. Those fields have no corresponding backend concept to persist them against yet
+  (`Organization` has no industry/contact-name column, and plan is a `BillingPlan` chosen at
+  checkout, not at onboarding); adding them would mean new schema and business logic beyond this
+  phase's "architecture and access separation" scope. Business name and client email are the two
+  fields actually required to create an organization and send an invitation.
+- **No interactive manual browser verification was performed** — same limitation as Phase R1: no
+  browser-automation tool is available in this environment. Verification here is real HTTP-level
+  testing via Spring MockMvc (`ClientOnboardingApiTest`'s full create → accept → log in round trip
+  runs through the actual controllers, security filters, and a real Postgres-backed database — the
+  same layer a raw HTTP client would hit) plus component-level frontend tests, not a substitute for
+  a live browser session.
 
 ## Request correlation IDs
 
